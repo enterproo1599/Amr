@@ -1,0 +1,291 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn() &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email == 'amerhussine9@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 150)) &&
+             data.affiliation in ['CONSULTANT_OFFICE', 'CONTRACTOR_COMPANY', 'OWNER_ENTITY', 'GUEST'] &&
+             data.entityName is string && data.entityName.size() >= 1 && data.entityName.size() <= 120 &&
+             data.role in [
+               'SUPER_ADMIN',
+               'PROJECT_SUPERVISOR',
+               'CONSULTANT_ENGINEER',
+               'SURVEY_CONSULTANT',
+               'OWNER_ENGINEER',
+               'CONTRACTOR',
+               'GUEST'
+             ] &&
+             data.companyId is string && data.companyId.size() <= 64 &&
+             data.active is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWir(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             (data.memberUids[0] is string) &&
+             data.reqNo is string && data.reqNo.size() >= 1 && data.reqNo.size() <= 80 &&
+             data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 64 &&
+             data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 64 &&
+             data.targetType in ['ROAD_SEGMENT', 'BASIN', 'AREA'] &&
+             data.roadCode is string && data.roadCode.size() >= 1 && data.roadCode.size() <= 40 &&
+             data.element in ['Left', 'Right', 'Center', 'Both'] &&
+             data.layerCode in ['form', 'g1', 'g2', 'earthworks', 'basin'] &&
+             (!('layerDepthM' in data) || (data.layerDepthM is number && data.layerDepthM >= 0 && data.layerDepthM <= 10)) &&
+             data.fromStationM is number && data.fromStationM >= 0 &&
+             data.toStationM is number && data.toStationM > data.fromStationM &&
+             (!('widthM' in data) || (data.widthM is number && data.widthM >= 0 && data.widthM <= 200)) &&
+             (!('inspectionDescription' in data) || (data.inspectionDescription is string && data.inspectionDescription.size() <= 300)) &&
+             data.status in ['DRAFT', 'SUBMITTED', 'SURVEY_REVIEW', 'CONSULTANT_REVIEW', 'DECIDED', 'WITHDRAWN'] &&
+             data.overallOutcome in ['PENDING', 'APPROVED', 'PARTIALLY_APPROVED', 'NOT_APPROVED'] &&
+             data.attemptNo is int && data.attemptNo >= 1 && data.attemptNo <= 100 &&
+             (!('supersedesWirId' in data) || (data.supersedesWirId is string && data.supersedesWirId.size() <= 128)) &&
+             (!('surveyComments' in data) || (data.surveyComments is string && data.surveyComments.size() <= 2000)) &&
+             (!('consultantComments' in data) || (data.consultantComments is string && data.consultantComments.size() <= 2000)) &&
+             (!('qcName' in data) || (data.qcName is string && data.qcName.size() <= 100)) &&
+             (!('qaName' in data) || (data.qaName is string && data.qaName.size() <= 100)) &&
+             (!('qrToken' in data) || (data.qrToken is string && data.qrToken.size() <= 128)) &&
+             (!('segmentsJson' in data) || (data.segmentsJson is string && data.segmentsJson.size() <= 8000)) &&
+             data.version is int && data.version >= 1 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSoilTest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             (data.memberUids[0] is string) &&
+             data.testNo is string && data.testNo.size() >= 1 && data.testNo.size() <= 64 &&
+             data.wirId is string && data.wirId.size() <= 128 &&
+             data.companyId is string && data.companyId.size() >= 1 && data.companyId.size() <= 64 &&
+             data.roadCode is string && data.roadCode.size() >= 1 && data.roadCode.size() <= 40 &&
+             data.layerCode is string && data.layerCode.size() >= 1 && data.layerCode.size() <= 40 &&
+             data.stationM is number && data.stationM >= 0 &&
+             data.dryDensity is number && data.dryDensity > 0 && data.dryDensity <= 4.0 &&
+             data.moisturePct is number && data.moisturePct >= 0 && data.moisturePct <= 100.0 &&
+             data.mdd is number && data.mdd > 0 && data.mdd <= 4.0 &&
+             data.compactionPct is number && data.compactionPct >= 0 && data.compactionPct <= 200.0 &&
+             data.requiredPct is number && data.requiredPct >= 50.0 && data.requiredPct <= 110.0 &&
+             data.passed is bool &&
+             data.oversizeCorrected is bool &&
+             (!('operatorName' in data) || (data.operatorName is string && data.operatorName.size() <= 100)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLabTest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             (data.memberUids[0] is string) &&
+             data.testNo is string && data.testNo.size() >= 1 && data.testNo.size() <= 64 &&
+             data.materialName is string && data.materialName.size() >= 1 && data.materialName.size() <= 120 &&
+             data.layerCode is string && data.layerCode.size() >= 1 && data.layerCode.size() <= 40 &&
+             data.mdd is number && data.mdd > 0 && data.mdd <= 4.0 &&
+             data.omc is number && data.omc >= 0 && data.omc <= 100.0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.entity is string && data.entity.size() >= 1 && data.entity.size() <= 64 &&
+             data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 64 &&
+             data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 64 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isVerifiedAdminEmail();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'affiliation', 'entityName', 'role', 'companyId', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'affiliation', 'entityName', 'role', 'companyId', 'active', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (incoming().role != 'SUPER_ADMIN' && (incoming().role == 'GUEST' || incoming().active == false))
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'email', 'affiliation', 'entityName', 'role', 'companyId', 'active', 'updatedAt'
+                         ])) ||
+                         (request.auth.uid == userId &&
+                          incoming().role == existing().role &&
+                          incoming().active == existing().active &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'displayName', 'email', 'entityName', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /wirs/{wirId} {
+      allow get: if isSignedIn() && isValidId(wirId) &&
+                    (existing().userId == request.auth.uid || request.auth.uid in existing().memberUids || isAdmin());
+      allow list: if isSignedIn() &&
+                     (resource.data.userId == request.auth.uid || request.auth.uid in resource.data.memberUids || isVerifiedAdminEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(wirId) &&
+                       incoming().userId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll([
+                         'userId', 'memberUids', 'reqNo', 'projectId', 'companyId', 'targetType',
+                         'roadCode', 'element', 'layerCode', 'fromStationM', 'toStationM',
+                         'status', 'overallOutcome', 'attemptNo', 'version', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'memberUids', 'reqNo', 'projectId', 'companyId', 'targetType',
+                         'roadCode', 'element', 'layerCode', 'layerDepthM', 'fromStationM', 'toStationM',
+                         'widthM', 'inspectionDescription', 'status', 'overallOutcome', 'attemptNo',
+                         'supersedesWirId', 'surveyComments', 'consultantComments', 'qcName', 'qaName',
+                         'qrToken', 'segmentsJson', 'version', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidWir(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(wirId) &&
+                       isValidWir(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (existing().status != 'DECIDED' && existing().status != 'WITHDRAWN' || isAdmin()) &&
+                       (
+                         (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                           'memberUids', 'status', 'overallOutcome', 'surveyComments', 'consultantComments',
+                           'qcName', 'qaName', 'qrToken', 'segmentsJson', 'version', 'updatedAt'
+                         ])) ||
+                         ((existing().userId == request.auth.uid || request.auth.uid in existing().memberUids) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'overallOutcome', 'surveyComments', 'consultantComments',
+                            'qcName', 'qaName', 'qrToken', 'segmentsJson', 'version', 'updatedAt',
+                            'fromStationM', 'toStationM', 'inspectionDescription', 'layerDepthM', 'widthM'
+                          ]))
+                       );
+
+      allow delete: if isAdmin() && isValidId(wirId);
+    }
+
+    match /soil_tests/{testId} {
+      allow get: if isSignedIn() && isValidId(testId) &&
+                    (existing().userId == request.auth.uid || request.auth.uid in existing().memberUids || isAdmin());
+      allow list: if isSignedIn() &&
+                     (resource.data.userId == request.auth.uid || request.auth.uid in resource.data.memberUids || isVerifiedAdminEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(testId) &&
+                       incoming().userId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll([
+                         'userId', 'memberUids', 'testNo', 'wirId', 'companyId', 'roadCode', 'layerCode',
+                         'stationM', 'dryDensity', 'moisturePct', 'mdd', 'compactionPct', 'requiredPct',
+                         'passed', 'oversizeCorrected', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'memberUids', 'testNo', 'wirId', 'companyId', 'roadCode', 'layerCode',
+                         'stationM', 'dryDensity', 'moisturePct', 'mdd', 'compactionPct', 'requiredPct',
+                         'passed', 'oversizeCorrected', 'operatorName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidSoilTest(incoming());
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(testId);
+    }
+
+    match /lab_tests/{labId} {
+      allow get: if isSignedIn() && isValidId(labId) &&
+                    (existing().userId == request.auth.uid || request.auth.uid in existing().memberUids || isAdmin());
+      allow list: if isSignedIn() &&
+                     (resource.data.userId == request.auth.uid || request.auth.uid in resource.data.memberUids || isVerifiedAdminEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(labId) &&
+                       incoming().userId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll([
+                         'userId', 'memberUids', 'testNo', 'materialName', 'layerCode', 'mdd', 'omc', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'memberUids', 'testNo', 'materialName', 'layerCode', 'mdd', 'omc', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLabTest(incoming());
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(labId);
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) &&
+                    (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() &&
+                     (resource.data.userId == request.auth.uid || isVerifiedAdminEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'entity', 'entityId', 'action', 'actorRole', 'summary', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'entity', 'entityId', 'action', 'actorRole', 'summary', 'createdAt'
+                       ]) &&
+                       isValidAuditLog(incoming());
+
+      // Append-only audit log
+      allow update, delete: if false;
+    }
+  }
+}

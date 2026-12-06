@@ -1,0 +1,193 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, affiliation, role, and activation state",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Full display name" },
+        "email": { "type": "string", "description": "User email" },
+        "affiliation": {
+          "type": "string",
+          "enum": ["CONSULTANT_OFFICE", "CONTRACTOR_COMPANY", "OWNER_ENTITY", "GUEST"]
+        },
+        "entityName": { "type": "string", "description": "Company or entity name" },
+        "role": {
+          "type": "string",
+          "enum": [
+            "SUPER_ADMIN",
+            "PROJECT_SUPERVISOR",
+            "CONSULTANT_ENGINEER",
+            "SURVEY_CONSULTANT",
+            "OWNER_ENGINEER",
+            "CONTRACTOR",
+            "GUEST"
+          ]
+        },
+        "companyId": { "type": "string", "description": "Assigned contractor company ID or empty" },
+        "active": { "type": "boolean", "description": "Whether the account is activated" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "affiliation", "entityName", "role", "companyId", "active", "createdAt", "updatedAt"]
+    },
+    "WirRecord": {
+      "title": "WirRecord",
+      "description": "Work Inspection Request (WIR) with segments, workflow status, and QR verification",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "reqNo": { "type": "string" },
+        "projectId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["ROAD_SEGMENT", "BASIN", "AREA"] },
+        "roadCode": { "type": "string" },
+        "element": { "type": "string", "enum": ["Left", "Right", "Center", "Both"] },
+        "layerCode": { "type": "string", "enum": ["form", "g1", "g2", "earthworks", "basin"] },
+        "layerDepthM": { "type": "number" },
+        "fromStationM": { "type": "number" },
+        "toStationM": { "type": "number" },
+        "widthM": { "type": "number" },
+        "inspectionDescription": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "SUBMITTED", "SURVEY_REVIEW", "CONSULTANT_REVIEW", "DECIDED", "WITHDRAWN"]
+        },
+        "overallOutcome": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "PARTIALLY_APPROVED", "NOT_APPROVED"]
+        },
+        "attemptNo": { "type": "integer" },
+        "supersedesWirId": { "type": "string" },
+        "surveyComments": { "type": "string" },
+        "consultantComments": { "type": "string" },
+        "qcName": { "type": "string" },
+        "qaName": { "type": "string" },
+        "qrToken": { "type": "string" },
+        "segmentsJson": { "type": "string" },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "memberUids",
+        "reqNo",
+        "projectId",
+        "companyId",
+        "targetType",
+        "roadCode",
+        "element",
+        "layerCode",
+        "fromStationM",
+        "toStationM",
+        "status",
+        "overallOutcome",
+        "attemptNo",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SoilTestRecord": {
+      "title": "SoilTestRecord",
+      "description": "Field sand-cone compaction test linked to a WIR and station",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "testNo": { "type": "string" },
+        "wirId": { "type": "string" },
+        "companyId": { "type": "string" },
+        "roadCode": { "type": "string" },
+        "layerCode": { "type": "string" },
+        "stationM": { "type": "number" },
+        "dryDensity": { "type": "number" },
+        "moisturePct": { "type": "number" },
+        "mdd": { "type": "number" },
+        "compactionPct": { "type": "number" },
+        "requiredPct": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "oversizeCorrected": { "type": "boolean" },
+        "operatorName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "memberUids",
+        "testNo",
+        "wirId",
+        "companyId",
+        "roadCode",
+        "layerCode",
+        "stationM",
+        "dryDensity",
+        "moisturePct",
+        "mdd",
+        "compactionPct",
+        "requiredPct",
+        "passed",
+        "oversizeCorrected",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LabTestRecord": {
+      "title": "LabTestRecord",
+      "description": "Laboratory Proctor MDD/OMC reference test for soil and base layers",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "testNo": { "type": "string" },
+        "materialName": { "type": "string" },
+        "layerCode": { "type": "string" },
+        "mdd": { "type": "number" },
+        "omc": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "memberUids", "testNo", "materialName", "layerCode", "mdd", "omc", "createdAt", "updatedAt"]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Append-only audit trail entry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "entity": { "type": "string" },
+        "entityId": { "type": "string" },
+        "action": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "entity", "entityId", "action", "actorRole", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles and RBAC metadata"
+    },
+    "/wirs/{wirId}": {
+      "schema": { "$ref": "#/entities/WirRecord" },
+      "description": "Work Inspection Requests isolated by userId and memberUids"
+    },
+    "/soil_tests/{testId}": {
+      "schema": { "$ref": "#/entities/SoilTestRecord" },
+      "description": "Sand-cone field compaction test records"
+    },
+    "/lab_tests/{labId}": {
+      "schema": { "$ref": "#/entities/LabTestRecord" },
+      "description": "Lab MDD/OMC reference registry"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Append-only audit log records"
+    }
+  }
+}

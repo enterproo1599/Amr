@@ -1,0 +1,6 @@
+{
+  "name": "الريف المصرى",
+  "description": "منصة المتابعة الميدانية وفحص الجودة والاستلامات (WIR) والمساحة وتقدم الأعمال لمشروعات تنمية الريف المصري الجديد",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

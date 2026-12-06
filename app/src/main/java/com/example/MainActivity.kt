@@ -1,0 +1,434 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddTask
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.data.prefs.SettingsRepository
+import com.example.data.remote.FirestoreRepository
+import com.example.domain.AppCredits
+import com.example.domain.AppLanguage
+import com.example.ui.AuthUiState
+import com.example.ui.AuthViewModel
+import com.example.ui.MainViewModel
+import com.example.ui.components.AuthGateScreen
+import com.example.ui.components.SplashOverlayScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.GisMapScreen
+import com.example.ui.screens.LabAndCompactionScreen
+import com.example.ui.screens.MoreHubScreen
+import com.example.ui.screens.RoadsAndStationsScreen
+import com.example.ui.screens.WirWorkflowScreen
+import com.example.ui.theme.AlRifAlMasryTheme
+import com.google.firebase.auth.FirebaseUser
+
+sealed class AppDestination(
+    val route: String,
+    val arTitle: String,
+    val enTitle: String,
+    val icon: ImageVector,
+) {
+    data object Home : AppDestination("home", "الرئيسية", "Home", Icons.Filled.Dashboard)
+    data object Map : AppDestination("map", "الخريطة", "Map", Icons.Filled.Map)
+    data object Roads : AppDestination("roads", "المحاور", "Roads", Icons.Filled.Route)
+    data object Wir : AppDestination("wir", "الفحوصات", "WIR", Icons.Filled.AddTask)
+    data object Lab : AppDestination("lab", "الاختبارات", "Lab", Icons.Filled.Science)
+    data object More : AppDestination("more", "المزيد", "More", Icons.Filled.Menu)
+
+    companion object {
+        val all = listOf(Home, Map, Roads, Wir, Lab, More)
+    }
+}
+
+class MainActivity : ComponentActivity() {
+
+    private var pendingSharedText by mutableStateOf<String?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Mandatory first call after super.onCreate for Firebase App Check & AI Logic
+        configureAppCheck(this, intent)
+        extractSharedText(intent)
+        enableEdgeToEdge()
+
+        setContent {
+            val context = LocalContext.current
+            val settingsRepo = remember { SettingsRepository(context.applicationContext) }
+            val prefs by settingsRepo.preferences.collectAsStateWithLifecycle(
+                initialValue = com.example.data.prefs.AppPreferences(),
+            )
+            val firestoreRepo = remember { FirestoreRepository(context.applicationContext) }
+            val authViewModel: AuthViewModel = viewModel(
+                factory = viewModelFactory {
+                    initializer { AuthViewModel(firestoreRepo) }
+                },
+            )
+            val authState by authViewModel.uiState.collectAsStateWithLifecycle()
+
+            var splashDismissed by rememberSaveable { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                authViewModel.attemptAutoSignIn(context)
+            }
+
+            AlRifAlMasryTheme(
+                themeMode = prefs.themeMode,
+                language = prefs.language,
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (val state = authState) {
+                        is AuthUiState.SignedIn -> {
+                            key(state.user.uid) {
+                                AuthenticatedShell(
+                                    user = state.user,
+                                    firestoreRepo = firestoreRepo,
+                                    settingsRepo = settingsRepo,
+                                    pendingSharedText = pendingSharedText,
+                                    onConsumeSharedText = { pendingSharedText = null },
+                                    onSignOut = { authViewModel.signOut(context) },
+                                )
+                            }
+                        }
+                        else -> {
+                            AuthGateScreen(
+                                authState = state,
+                                language = prefs.language,
+                                onSignInClick = { authViewModel.signInWithGoogle(context) },
+                            )
+                        }
+                    }
+
+                    if (prefs.splashEnabled && !splashDismissed) {
+                        SplashOverlayScreen(
+                            durationSec = prefs.splashDurationSec,
+                            language = prefs.language,
+                            onFinished = { splashDismissed = true },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSharedText(intent)
+    }
+
+    private fun extractSharedText(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
+                pendingSharedText = it
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedShell(
+    user: FirebaseUser,
+    firestoreRepo: FirestoreRepository,
+    settingsRepo: SettingsRepository,
+    pendingSharedText: String?,
+    onConsumeSharedText: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    val application = LocalContext.current.applicationContext as android.app.Application
+    val vm: MainViewModel = viewModel(
+        key = user.uid,
+        factory = viewModelFactory {
+            initializer { MainViewModel(application, user, firestoreRepo, settingsRepo) }
+        },
+    )
+
+    val preferences by vm.preferences.collectAsStateWithLifecycle()
+    val groundTruth by vm.groundTruth.collectAsStateWithLifecycle()
+    val allRoads by vm.allRoads.collectAsStateWithLifecycle()
+    val progressMap by vm.roadProgressMap.collectAsStateWithLifecycle()
+    val userProfile by vm.userProfile.collectAsStateWithLifecycle()
+    val allUsers by vm.allUsersForAdmin.collectAsStateWithLifecycle()
+    val wirs by vm.wirs.collectAsStateWithLifecycle()
+    val soilTests by vm.soilTests.collectAsStateWithLifecycle()
+    val labTests by vm.labTests.collectAsStateWithLifecycle()
+    val stationRows by vm.stationRows.collectAsStateWithLifecycle()
+    val calibrations by vm.calibrations.collectAsStateWithLifecycle()
+    val outbox by vm.outboxItems.collectAsStateWithLifecycle()
+    val auditLogs by vm.auditLogs.collectAsStateWithLifecycle()
+    val selectedRoadCode by vm.selectedRoadCode.collectAsStateWithLifecycle()
+    val gpsSnap by vm.gpsSnap.collectAsStateWithLifecycle()
+    val sharedInboxText by vm.sharedInboxText.collectAsStateWithLifecycle()
+    val parsedBatch by vm.parsedBatch.collectAsStateWithLifecycle()
+    val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
+    val aiAnswer by vm.aiAnswer.collectAsStateWithLifecycle()
+    val aiLoading by vm.aiLoading.collectAsStateWithLifecycle()
+
+    val navController = rememberNavController()
+    val navBackStack by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStack?.destination?.route ?: AppDestination.Home.route
+
+    var prefillRoad by remember { mutableStateOf<String?>(null) }
+    var prefillFrom by remember { mutableStateOf<Double?>(null) }
+    var prefillTo by remember { mutableStateOf<Double?>(null) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(pendingSharedText) {
+        if (!pendingSharedText.isNullOrBlank()) {
+            vm.onIncomingSharedText(pendingSharedText)
+            onConsumeSharedText()
+            navController.navigate(AppDestination.More.route) {
+                launchSingleTop = true
+            }
+        }
+    }
+
+    LaunchedEffect(statusBanner) {
+        statusBanner?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            vm.clearBanner()
+        }
+    }
+
+    fun navigateTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val isAr = preferences.language == AppLanguage.AR
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 840.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (isAr) "الريف المصرى — ${AppCredits.CONSULTANT_NAME_AR.take(20)}" else "Al-Rif Al-Masry QC",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                )
+            },
+            bottomBar = {
+                if (!useRail) {
+                    NavigationBar {
+                        AppDestination.all.forEach { dest ->
+                            NavigationBarItem(
+                                selected = currentRoute == dest.route,
+                                onClick = { navigateTab(dest.route) },
+                                icon = { Icon(dest.icon, contentDescription = dest.arTitle) },
+                                label = { Text(if (isAr) dest.arTitle else dest.enTitle) },
+                                modifier = Modifier.testTag("nav_${dest.route}"),
+                            )
+                        }
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                if (useRail) {
+                    NavigationRail {
+                        AppDestination.all.forEach { dest ->
+                            NavigationRailItem(
+                                selected = currentRoute == dest.route,
+                                onClick = { navigateTab(dest.route) },
+                                icon = { Icon(dest.icon, contentDescription = dest.arTitle) },
+                                label = { Text(if (isAr) dest.arTitle else dest.enTitle) },
+                                modifier = Modifier.testTag("rail_${dest.route}"),
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = AppDestination.Home.route,
+                    modifier = Modifier.weight(1f).fillMaxSize(),
+                ) {
+                    composable(AppDestination.Home.route) {
+                        DashboardScreen(
+                            groundTruth = groundTruth,
+                            userProfile = userProfile,
+                            preferences = preferences,
+                            wirs = wirs,
+                            outbox = outbox,
+                            onSelectProject = vm::setActiveProject,
+                            onQuickAction = { actionRoute -> navigateTab(actionRoute) },
+                            onFlushOutbox = vm::flushOutbox,
+                        )
+                    }
+                    composable(AppDestination.Map.route) {
+                        BackHandler { navigateTab(AppDestination.Home.route) }
+                        GisMapScreen(
+                            roads = allRoads,
+                            progressMap = progressMap,
+                            selectedRoadCode = selectedRoadCode,
+                            gpsSnap = gpsSnap,
+                            language = preferences.language,
+                            onSelectRoad = vm::selectRoad,
+                            onGpsFix = vm::snapGpsCoordinate,
+                            onOpenCreateWirForRoad = { code, fromM, toM ->
+                                prefillRoad = code
+                                prefillFrom = fromM
+                                prefillTo = toM
+                                navigateTab(AppDestination.Wir.route)
+                            },
+                        )
+                    }
+                    composable(AppDestination.Roads.route) {
+                        BackHandler { navigateTab(AppDestination.Home.route) }
+                        RoadsAndStationsScreen(
+                            roads = allRoads,
+                            progressMap = progressMap,
+                            stationRows = stationRows,
+                            language = preferences.language,
+                            onCreateWirOnInterval = { code, fromM, toM ->
+                                prefillRoad = code
+                                prefillFrom = fromM
+                                prefillTo = toM
+                                navigateTab(AppDestination.Wir.route)
+                            },
+                            onImportStationSheetCsv = vm::importStationSheetCsv,
+                        )
+                    }
+                    composable(AppDestination.Wir.route) {
+                        BackHandler { navigateTab(AppDestination.Home.route) }
+                        WirWorkflowScreen(
+                            roads = allRoads,
+                            wirs = wirs,
+                            soilTests = soilTests,
+                            prefillRoadCode = prefillRoad,
+                            prefillFromM = prefillFrom,
+                            prefillToM = prefillTo,
+                            language = preferences.language,
+                            onValidateDraft = vm::validateWirDraft,
+                            onCreateWir = { r, c, l, s, fm, tm, dm, wm, desc, sub, supId, att, bypass ->
+                                prefillRoad = null
+                                vm.createAndSubmitWir(r, c, l, s, fm, tm, dm, wm, desc, sub, supId, att, bypass)
+                            },
+                            onDecideWir = vm::decideWirWithSegments,
+                            onWithdrawWir = vm::withdrawWir,
+                        )
+                    }
+                    composable(AppDestination.Lab.route) {
+                        BackHandler { navigateTab(AppDestination.Home.route) }
+                        LabAndCompactionScreen(
+                            roads = allRoads,
+                            wirs = wirs,
+                            soilTests = soilTests,
+                            labTests = labTests,
+                            calibrations = calibrations,
+                            requiredCompactionDefault = preferences.constants.requiredCompactionSubgradePct,
+                            language = preferences.language,
+                            onSaveSoilTest = vm::saveSandConeTest,
+                            onSaveLabProctor = vm::saveLabProctorTest,
+                            onSaveCalibration = vm::saveCalibration,
+                        )
+                    }
+                    composable(AppDestination.More.route) {
+                        BackHandler { navigateTab(AppDestination.Home.route) }
+                        MoreHubScreen(
+                            groundTruth = groundTruth,
+                            roads = allRoads,
+                            progressMap = progressMap,
+                            preferences = preferences,
+                            userProfile = userProfile,
+                            allUsers = allUsers,
+                            outbox = outbox,
+                            auditLogs = auditLogs,
+                            sharedInboxText = sharedInboxText,
+                            parsedBatch = parsedBatch,
+                            aiAnswer = aiAnswer,
+                            aiLoading = aiLoading,
+                            onUpdateInboxText = vm::updateSharedInboxText,
+                            onParseWhatsApp = vm::parseWhatsAppInput,
+                            onCommitParsed = vm::commitParsedDeliveries,
+                            onImportCsvDeliveries = vm::importCsvDeliveries,
+                            onImportDxf = vm::importDxfText,
+                            onFlushOutbox = vm::flushOutbox,
+                            onAskAi = vm::askAiCopilot,
+                            onSetTheme = vm::setThemeMode,
+                            onSetUxMode = vm::setUxMode,
+                            onSetLanguage = vm::setLanguage,
+                            onSetDigits = vm::setDigitMode,
+                            onSetSplash = vm::setSplashConfig,
+                            onSetAiEnabled = vm::setAiCopilotEnabled,
+                            onAdminUpdateUser = vm::updateUserRoleAdmin,
+                            onSignOut = onSignOut,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
