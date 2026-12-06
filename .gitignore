@@ -23,3 +23,5 @@ debug.keystore
 *-debug.log
 app/build/
 *.apk
+!app/app-debug.apk
+!app-debug.apk
