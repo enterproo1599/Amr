@@ -14,8 +14,14 @@ import com.example.domain.AppThemeMode
 import com.example.domain.DigitDisplayMode
 import com.example.domain.ProjectConstants
 import com.example.domain.UxMode
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "al_rif_settings")
 
@@ -26,11 +32,19 @@ data class AppPreferences(
     val digitMode: DigitDisplayMode = DigitDisplayMode.WESTERN,
     val splashEnabled: Boolean = true,
     val splashDurationSec: Float = 1.6f,
+    val reduceMotion: Boolean = false,
+    val fontScale: Float = 1.0f,
+    val onboardingCompleted: Boolean = false,
+    val appTitleOverride: String = "",
+    val pinLockHash: String = "",
+    val pinLockSalt: String = "",
     val aiCopilotEnabled: Boolean = false, // Feature-flagged OFF by default per spec
     val enforceLayerPrerequisite: Boolean = true,
     val activeProjectId: String = "P1_154KM",
     val constants: ProjectConstants = ProjectConstants(),
-)
+) {
+    val isPinLockEnabled: Boolean get() = pinLockHash.isNotBlank() && pinLockSalt.isNotBlank()
+}
 
 class SettingsRepository(private val context: Context) {
 
@@ -41,6 +55,12 @@ class SettingsRepository(private val context: Context) {
         val DIGIT_MODE = stringPreferencesKey("digit_mode")
         val SPLASH_ENABLED = booleanPreferencesKey("splash_enabled")
         val SPLASH_DURATION = floatPreferencesKey("splash_duration_sec")
+        val REDUCE_MOTION = booleanPreferencesKey("reduce_motion")
+        val FONT_SCALE = floatPreferencesKey("font_scale")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
+        val APP_TITLE_OVERRIDE = stringPreferencesKey("app_title_override")
+        val PIN_HASH = stringPreferencesKey("pin_lock_hash")
+        val PIN_SALT = stringPreferencesKey("pin_lock_salt")
         val AI_COPILOT = booleanPreferencesKey("ai_copilot_enabled")
         val ENFORCE_PREREQ = booleanPreferencesKey("enforce_prereq")
         val ACTIVE_PROJECT = stringPreferencesKey("active_project_id")
@@ -50,67 +70,99 @@ class SettingsRepository(private val context: Context) {
         val CHAINAGE_TOL_PCT = doublePreferencesKey("chainage_tol_pct")
     }
 
-    val preferences: Flow<AppPreferences> = context.settingsDataStore.data.map { p ->
-        AppPreferences(
-            themeMode = AppThemeMode.fromCode(p[Keys.THEME]),
-            uxMode = UxMode.fromCode(p[Keys.UX_MODE]),
-            language = AppLanguage.fromCode(p[Keys.LANGUAGE]),
-            digitMode = DigitDisplayMode.fromCode(p[Keys.DIGIT_MODE]),
-            splashEnabled = p[Keys.SPLASH_ENABLED] ?: true,
-            splashDurationSec = (p[Keys.SPLASH_DURATION] ?: 1.6f).coerceIn(0.5f, 5.0f),
-            aiCopilotEnabled = p[Keys.AI_COPILOT] ?: false,
-            enforceLayerPrerequisite = p[Keys.ENFORCE_PREREQ] ?: true,
-            activeProjectId = p[Keys.ACTIVE_PROJECT] ?: "P1_154KM",
-            constants = ProjectConstants(
-                requiredCompactionSubgradePct = p[Keys.REQ_COMP_SUBGRADE] ?: 95.0,
-                requiredCompactionSubbasePct = p[Keys.REQ_COMP_SUBBASE] ?: 95.0,
-                elevationToleranceMm = p[Keys.ELEV_TOL_MM] ?: 20.0,
-                chainageReconciliationTolerancePct = p[Keys.CHAINAGE_TOL_PCT] ?: 0.5,
-            ),
-        )
+    val preferences: Flow<AppPreferences> = context.settingsDataStore.data
+        .catch { exception ->
+            if (exception is IOException || exception is Exception) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { p ->
+            AppPreferences(
+                themeMode = AppThemeMode.fromCode(p[Keys.THEME]),
+                uxMode = UxMode.fromCode(p[Keys.UX_MODE]),
+                language = AppLanguage.fromCode(p[Keys.LANGUAGE]),
+                digitMode = DigitDisplayMode.fromCode(p[Keys.DIGIT_MODE]),
+                splashEnabled = p[Keys.SPLASH_ENABLED] ?: true,
+                splashDurationSec = (p[Keys.SPLASH_DURATION] ?: 1.6f).coerceIn(0.5f, 5.0f),
+                reduceMotion = p[Keys.REDUCE_MOTION] ?: false,
+                fontScale = (p[Keys.FONT_SCALE] ?: 1.0f).coerceIn(1.0f, 2.0f),
+                onboardingCompleted = p[Keys.ONBOARDING_DONE] ?: false,
+                appTitleOverride = p[Keys.APP_TITLE_OVERRIDE].orEmpty(),
+                pinLockHash = p[Keys.PIN_HASH].orEmpty(),
+                pinLockSalt = p[Keys.PIN_SALT].orEmpty(),
+                aiCopilotEnabled = p[Keys.AI_COPILOT] ?: false,
+                enforceLayerPrerequisite = p[Keys.ENFORCE_PREREQ] ?: true,
+                activeProjectId = p[Keys.ACTIVE_PROJECT] ?: "P1_154KM",
+                constants = ProjectConstants(
+                    requiredCompactionSubgradePct = p[Keys.REQ_COMP_SUBGRADE] ?: 95.0,
+                    requiredCompactionSubbasePct = p[Keys.REQ_COMP_SUBBASE] ?: 95.0,
+                    elevationToleranceMm = p[Keys.ELEV_TOL_MM] ?: 20.0,
+                    chainageReconciliationTolerancePct = p[Keys.CHAINAGE_TOL_PCT] ?: 0.5,
+                ),
+            )
+        }
+
+    suspend fun setThemeMode(mode: AppThemeMode) = safeEdit { it[Keys.THEME] = mode.code }
+    suspend fun setUxMode(mode: UxMode) = safeEdit { it[Keys.UX_MODE] = mode.code }
+    suspend fun setLanguage(lang: AppLanguage) = safeEdit { it[Keys.LANGUAGE] = lang.code }
+    suspend fun setDigitMode(mode: DigitDisplayMode) = safeEdit { it[Keys.DIGIT_MODE] = mode.code }
+
+    suspend fun setSplashConfig(enabled: Boolean, durationSec: Float) = safeEdit {
+        it[Keys.SPLASH_ENABLED] = enabled
+        it[Keys.SPLASH_DURATION] = durationSec.coerceIn(0.5f, 5.0f)
     }
 
-    suspend fun setThemeMode(mode: AppThemeMode) {
-        context.settingsDataStore.edit { it[Keys.THEME] = mode.code }
-    }
+    suspend fun setReduceMotion(enabled: Boolean) = safeEdit { it[Keys.REDUCE_MOTION] = enabled }
+    suspend fun setFontScale(scale: Float) = safeEdit { it[Keys.FONT_SCALE] = scale.coerceIn(1.0f, 2.0f) }
+    suspend fun setOnboardingCompleted(done: Boolean) = safeEdit { it[Keys.ONBOARDING_DONE] = done }
+    suspend fun setAppTitleOverride(title: String) = safeEdit { it[Keys.APP_TITLE_OVERRIDE] = title.take(30) }
 
-    suspend fun setUxMode(mode: UxMode) {
-        context.settingsDataStore.edit { it[Keys.UX_MODE] = mode.code }
-    }
-
-    suspend fun setLanguage(lang: AppLanguage) {
-        context.settingsDataStore.edit { it[Keys.LANGUAGE] = lang.code }
-    }
-
-    suspend fun setDigitMode(mode: DigitDisplayMode) {
-        context.settingsDataStore.edit { it[Keys.DIGIT_MODE] = mode.code }
-    }
-
-    suspend fun setSplashConfig(enabled: Boolean, durationSec: Float) {
-        context.settingsDataStore.edit {
-            it[Keys.SPLASH_ENABLED] = enabled
-            it[Keys.SPLASH_DURATION] = durationSec.coerceIn(0.5f, 5.0f)
+    suspend fun setUserPin(pin: String) {
+        if (pin.length < 4) return
+        val saltBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val salt = Base64.getEncoder().encodeToString(saltBytes)
+        val hash = hashPin(pin, salt)
+        safeEdit {
+            it[Keys.PIN_SALT] = salt
+            it[Keys.PIN_HASH] = hash
         }
     }
 
-    suspend fun setAiCopilotEnabled(enabled: Boolean) {
-        context.settingsDataStore.edit { it[Keys.AI_COPILOT] = enabled }
+    suspend fun clearUserPin() = safeEdit {
+        it.remove(Keys.PIN_SALT)
+        it.remove(Keys.PIN_HASH)
     }
 
-    suspend fun setEnforcePrerequisite(enforce: Boolean) {
-        context.settingsDataStore.edit { it[Keys.ENFORCE_PREREQ] = enforce }
+    suspend fun setAiCopilotEnabled(enabled: Boolean) = safeEdit { it[Keys.AI_COPILOT] = enabled }
+    suspend fun setEnforcePrerequisite(enforce: Boolean) = safeEdit { it[Keys.ENFORCE_PREREQ] = enforce }
+    suspend fun setActiveProject(projectId: String) = safeEdit { it[Keys.ACTIVE_PROJECT] = projectId }
+
+    suspend fun updateConstants(constants: ProjectConstants) = safeEdit {
+        it[Keys.REQ_COMP_SUBGRADE] = constants.requiredCompactionSubgradePct
+        it[Keys.REQ_COMP_SUBBASE] = constants.requiredCompactionSubbasePct
+        it[Keys.ELEV_TOL_MM] = constants.elevationToleranceMm
+        it[Keys.CHAINAGE_TOL_PCT] = constants.chainageReconciliationTolerancePct
     }
 
-    suspend fun setActiveProject(projectId: String) {
-        context.settingsDataStore.edit { it[Keys.ACTIVE_PROJECT] = projectId }
+    private suspend fun safeEdit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        try {
+            context.settingsDataStore.edit(block)
+        } catch (_: Exception) {
+            // Protect UI from storage write I/O failures
+        }
     }
 
-    suspend fun updateConstants(constants: ProjectConstants) {
-        context.settingsDataStore.edit {
-            it[Keys.REQ_COMP_SUBGRADE] = constants.requiredCompactionSubgradePct
-            it[Keys.REQ_COMP_SUBBASE] = constants.requiredCompactionSubbasePct
-            it[Keys.ELEV_TOL_MM] = constants.elevationToleranceMm
-            it[Keys.CHAINAGE_TOL_PCT] = constants.chainageReconciliationTolerancePct
+    companion object {
+        fun hashPin(pin: String, salt: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest("$salt:$pin".toByteArray())
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        fun verifyPin(pin: String, salt: String, expectedHash: String): Boolean {
+            if (salt.isBlank() || expectedHash.isBlank() || pin.length < 4) return false
+            return hashPin(pin, salt) == expectedHash
         }
     }
 }

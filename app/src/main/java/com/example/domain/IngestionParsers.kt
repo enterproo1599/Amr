@@ -206,7 +206,7 @@ object IngestionParsers {
             }
             sections.add(
                 DeliverySection(
-                    id = "csv_${idx}_${road}_$fromM",
+                    id = computeDeliveryDedupeId(company, road, layer, fromM, toM, date),
                     company = company,
                     roadCode = road,
                     layerCode = layer,
@@ -326,6 +326,132 @@ object IngestionParsers {
             }
         }
         return result
+    }
+
+    /**
+     * Parses KML XML into RoadAxis geometries while preserving Placemark name and attributes.
+     */
+    fun parseKmlText(kmlText: String): List<RoadAxis> {
+        val result = mutableListOf<RoadAxis>()
+        val placemarkRegex = Regex("""<Placemark\b[^>]*>(.*?)</Placemark>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val nameRegex = Regex("""<name>(.*?)</name>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val coordsRegex = Regex("""<coordinates>(.*?)</coordinates>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
+        var idx = 1
+        for (pmMatch in placemarkRegex.findAll(kmlText)) {
+            val block = pmMatch.groupValues[1]
+            val rawName = nameRegex.find(block)?.groupValues?.get(1)?.trim()
+                ?.replace("<![CDATA[", "")?.replace("]]>", "")?.trim()
+                .orEmpty().ifBlank { "KMZ_$idx" }
+
+            val parts = mutableListOf<RoadPart>()
+            var offsetCursor = 0.0
+            for (coordMatch in coordsRegex.findAll(block)) {
+                val rawCoords = coordMatch.groupValues[1].trim()
+                val pts = mutableListOf<LatLon>()
+                var partLen = 0.0
+                for (token in rawCoords.split(Regex("""\s+"""))) {
+                    val nums = token.split(',')
+                    if (nums.size >= 2) {
+                        val lon = nums[0].toDoubleOrNull()
+                        val lat = nums[1].toDoubleOrNull()
+                        if (lon != null && lat != null) {
+                            if (pts.isNotEmpty()) {
+                                partLen += GeoProjection.haversineMeters(pts.last().lat, pts.last().lon, lat, lon)
+                            }
+                            pts.add(LatLon(lon = lon, lat = lat, stationM = offsetCursor + partLen))
+                        }
+                    }
+                }
+                if (pts.size >= 2) {
+                    parts.add(RoadPart(offsetM = offsetCursor, endM = offsetCursor + partLen, points = pts))
+                    offsetCursor += partLen
+                }
+            }
+            if (parts.isNotEmpty()) {
+                result.add(
+                    RoadAxis(
+                        code = rawName.uppercase(Locale.US),
+                        lengthM = offsetCursor,
+                        startM = 0.0,
+                        endM = offsetCursor,
+                        parts = parts,
+                        projectId = "KMZ_IMPORT",
+                    ),
+                )
+                idx++
+            }
+        }
+        return result
+    }
+
+    fun parseKmzBytes(kmzBytes: ByteArray): List<RoadAxis> {
+        val kmlTexts = mutableListOf<String>()
+        java.util.zip.ZipInputStream(kmzBytes.inputStream()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory && entry.name.endsWith(".kml", ignoreCase = true)) {
+                    kmlTexts.add(zis.readBytes().toString(Charsets.UTF_8))
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        return kmlTexts.flatMap { parseKmlText(it) }
+    }
+
+    fun exportRoadsToKmzBytes(
+        roads: List<RoadAxis>,
+        progressMap: Map<String, RoadProgressSummary>,
+    ): ByteArray {
+        val kml = exportRoadsToKml(roads, progressMap)
+        val baos = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("doc.kml"))
+            zos.write(kml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+        return baos.toByteArray()
+    }
+
+    /**
+     * Deterministic PrimaryKey for delivery intervals so repeated WhatsApp/CSV/Excel
+     * imports update idempotently without ever creating duplicates or sync loops.
+     */
+    fun computeDeliveryDedupeId(
+        company: String,
+        roadCode: String,
+        layerCode: String,
+        fromM: Double,
+        toM: Double,
+        date: String,
+    ): String {
+        val canonical = listOf(
+            StationUtils.normalizeArabic(company),
+            roadCode.uppercase(Locale.US).trim(),
+            layerCode.lowercase(Locale.US).trim(),
+            fromM.toLong().toString(),
+            toM.toLong().toString(),
+            date.trim(),
+        ).joinToString("|")
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+        return "del_" + digest.joinToString("") { "%02x".format(it) }.take(20)
+    }
+
+    fun formatDeliveriesForWhatsApp(sections: List<DeliverySection>): String {
+        if (sections.isEmpty()) return ""
+        val grouped = sections.groupBy { it.company.ifBlank { "عام" } }
+        return buildString {
+            appendLine("📋 ملخص تسليمات الريف المصرى:")
+            for ((comp, list) in grouped) {
+                appendLine("شركة $comp")
+                for (s in list) {
+                    val lyr = LayerCode.fromCode(s.layerCode).arName
+                    appendLine("${s.roadCode} من ${StationUtils.formatStationPlain(s.fromM)} إلى ${StationUtils.formatStationPlain(s.toM)} $lyr (${s.date})")
+                }
+            }
+        }.trim()
     }
 
     fun exportRoadsToKml(

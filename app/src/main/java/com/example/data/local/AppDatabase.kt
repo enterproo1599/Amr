@@ -74,6 +74,12 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAuditLog(log: LocalAuditLogEntity)
+
+    @Query("SELECT * FROM local_proposals ORDER BY createdAtMillis DESC")
+    fun observeProposals(): Flow<List<LocalProposalEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProposal(proposal: LocalProposalEntity)
 }
 
 @Database(
@@ -86,14 +92,39 @@ interface AppDao {
         CalibrationEntity::class,
         SyncOutboxEntity::class,
         LocalAuditLogEntity::class,
+        LocalProposalEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun appDao(): AppDao
 
     companion object {
+        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_proposals` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `userId` TEXT NOT NULL,
+                        `authorName` TEXT NOT NULL,
+                        `companyId` TEXT NOT NULL,
+                        `rawTranscript` TEXT NOT NULL,
+                        `structuredSummary` TEXT NOT NULL,
+                        `targetRoadCode` TEXT NOT NULL,
+                        `layerCode` TEXT NOT NULL,
+                        `fromM` REAL NOT NULL,
+                        `toM` REAL NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `requiresCoreApproval` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -103,7 +134,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "al_rif_al_masry_qc.db",
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
             }
         }
     }

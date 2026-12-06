@@ -21,6 +21,18 @@ import com.example.domain.WirRecord
 import java.io.FileOutputStream
 import java.security.MessageDigest
 
+enum class PrintPaperSize(val arName: String, val widthPt: Int, val heightPt: Int, val androidMediaSize: PrintAttributes.MediaSize) {
+    A4("A4 قياسي", 595, 842, PrintAttributes.MediaSize.ISO_A4),
+    LETTER("Letter أمريكي", 612, 792, PrintAttributes.MediaSize.NA_LETTER),
+}
+
+data class DirectPrintOptions(
+    val paperSize: PrintPaperSize = PrintPaperSize.A4,
+    val landscape: Boolean = false,
+    val copies: Int = 1,
+    val narrowMargins: Boolean = false,
+)
+
 object WirPdfPrinter {
 
     fun computeVerificationHash(wir: WirRecord): String {
@@ -29,10 +41,87 @@ object WirPdfPrinter {
         return digest.joinToString("") { "%02x".format(it) }.take(16).uppercase()
     }
 
+    fun printExecutiveSummarySheet(
+        context: Context,
+        title: String,
+        asOf: String,
+        lines: List<String>,
+        options: DirectPrintOptions = DirectPrintOptions(),
+    ) {
+        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+        val jobName = "AlRif_Executive_Report"
+        val adapter = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                oldAttributes: PrintAttributes?,
+                newAttributes: PrintAttributes,
+                cancellationSignal: CancellationSignal?,
+                callback: LayoutResultCallback,
+                extras: Bundle?,
+            ) {
+                if (cancellationSignal?.isCanceled == true) {
+                    callback.onLayoutCancelled()
+                    return
+                }
+                val info = PrintDocumentInfo.Builder("$jobName.pdf")
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(1)
+                    .build()
+                callback.onLayoutFinished(info, true)
+            }
+
+            override fun onWrite(
+                pages: Array<out PageRange>,
+                destination: ParcelFileDescriptor,
+                cancellationSignal: CancellationSignal?,
+                callback: WriteResultCallback,
+            ) {
+                val doc = PdfDocument()
+                try {
+                    val pw = if (options.landscape) options.paperSize.heightPt else options.paperSize.widthPt
+                    val ph = if (options.landscape) options.paperSize.widthPt else options.paperSize.heightPt
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(pw, ph, 1).create())
+                    val canvas = page.canvas
+                    val m = if (options.narrowMargins) 18f else 30f
+                    val border = Paint().apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 1.2f }
+                    val titleP = Paint().apply { color = Color.BLACK; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
+                    val bodyP = Paint().apply { color = Color.DKGRAY; textSize = 10.5f; textAlign = Paint.Align.RIGHT }
+                    val footerP = Paint().apply { color = Color.GRAY; textSize = 8.5f; textAlign = Paint.Align.CENTER }
+
+                    canvas.drawRect(m, m, pw - m, ph - m, border)
+                    canvas.drawText(title, pw / 2f, m + 28f, titleP)
+                    canvas.drawText("حتى تاريخ: $asOf | عدد النسخ المطلوب: ${options.copies}", pw - m - 10f, m + 50f, bodyP)
+                    var y = m + 76f
+                    for (line in lines.take(28)) {
+                        canvas.drawText(line, pw - m - 10f, y, bodyP)
+                        y += 20f
+                    }
+                    canvas.drawText(AppCredits.FOOTER_AR, pw / 2f, ph - m - 10f, footerP)
+                    doc.finishPage(page)
+                    FileOutputStream(destination.fileDescriptor).use { doc.writeTo(it) }
+                    callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    callback.onWriteFailed(e.message)
+                } finally {
+                    doc.close()
+                }
+            }
+        }
+        val media = if (options.landscape) options.paperSize.androidMediaSize.asLandscape() else options.paperSize.androidMediaSize.asPortrait()
+        printManager.print(
+            jobName,
+            adapter,
+            PrintAttributes.Builder()
+                .setMediaSize(media)
+                .setMinMargins(if (options.narrowMargins) PrintAttributes.Margins.NO_MARGINS else PrintAttributes.Margins(350, 350, 350, 350))
+                .build(),
+        )
+    }
+
     fun printWirSheet(
         context: Context,
         wir: WirRecord,
         relatedTests: List<SoilTestRecord>,
+        options: DirectPrintOptions = DirectPrintOptions(),
     ) {
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
         val jobName = "WIR_${wir.reqNo}"
@@ -63,7 +152,9 @@ object WirPdfPrinter {
             ) {
                 val doc = PdfDocument()
                 try {
-                    val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create() // A4 72dpi
+                    val pw = if (options.landscape) options.paperSize.heightPt else options.paperSize.widthPt
+                    val ph = if (options.landscape) options.paperSize.widthPt else options.paperSize.heightPt
+                    val pageInfo = PdfDocument.PageInfo.Builder(pw, ph, 1).create()
                     val page = doc.startPage(pageInfo)
                     drawWirPage(page.canvas, wir, relatedTests)
                     doc.finishPage(page)
@@ -78,11 +169,12 @@ object WirPdfPrinter {
                 }
             }
         }
+        val media = if (options.landscape) options.paperSize.androidMediaSize.asLandscape() else options.paperSize.androidMediaSize.asPortrait()
         printManager.print(
             jobName,
             adapter,
             PrintAttributes.Builder()
-                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                .setMediaSize(media)
                 .build(),
         )
     }

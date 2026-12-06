@@ -8,9 +8,9 @@ import com.example.data.GroundTruthLoader
 import com.example.data.ai.AiCopilotRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.LocalAuditLogEntity
-import com.example.data.local.LocalMappers
 import com.example.data.local.LocalMappers.toDomain
 import com.example.data.local.LocalMappers.toEntity
+import com.example.data.local.LocalProposalEntity
 import com.example.data.local.SyncOutboxEntity
 import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.SettingsRepository
@@ -20,6 +20,7 @@ import com.example.domain.Affiliation
 import com.example.domain.AppCredits
 import com.example.domain.AppLanguage
 import com.example.domain.AppThemeMode
+import com.example.domain.CompletenessCheckItem
 import com.example.domain.DeliverySection
 import com.example.domain.DigitDisplayMode
 import com.example.domain.GeoProjection
@@ -28,13 +29,15 @@ import com.example.domain.LabTestRecord
 import com.example.domain.LayerCode
 import com.example.domain.ParsedLineItem
 import com.example.domain.ParsedMessageBatch
+import com.example.domain.ProjectCompletenessEngine
 import com.example.domain.ProjectConstants
 import com.example.domain.RoadAxis
 import com.example.domain.RoadProgressSummary
 import com.example.domain.RoadSide
+import com.example.domain.RolePermissions
 import com.example.domain.SandConeCalibration
 import com.example.domain.SandConeInput
-import com.example.domain.SegmentGrade
+import com.example.domain.SandConeResult
 import com.example.domain.SnapResult
 import com.example.domain.SoilTestRecord
 import com.example.domain.StationSheetRow
@@ -71,6 +74,7 @@ class MainViewModel(
 ) : AndroidViewModel(application) {
 
     private val dao = AppDatabase.getInstance(application).appDao()
+    private val actions = FieldActionDelegate(user.uid, dao, firestoreRepo, aiRepo)
 
     private val _groundTruth = MutableStateFlow<GroundTruthBundle?>(null)
     val groundTruth: StateFlow<GroundTruthBundle?> = _groundTruth.asStateFlow()
@@ -95,6 +99,14 @@ class MainViewModel(
     private val isCreatorEmail: Boolean =
         user.isEmailVerified && user.email.equals(AppCredits.SUPER_ADMIN_EMAIL, ignoreCase = true)
 
+    val userRole: StateFlow<UserRole> = userProfile
+        .map { RolePermissions.effectiveRole(it, isCreatorEmail) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, if (isCreatorEmail) UserRole.SUPER_ADMIN else UserRole.GUEST)
+
+    val isPendingActivation: StateFlow<Boolean> = userProfile
+        .map { RolePermissions.isPendingActivation(it, isCreatorEmail) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, !isCreatorEmail)
+
     val allUsersForAdmin: StateFlow<List<FsUserProfile>> =
         if (isCreatorEmail) {
             firestoreRepo.observeAllUsersForAdmin()
@@ -108,9 +120,17 @@ class MainViewModel(
         .map { list -> list.map { it.toDomain() } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val roleFilteredWirs: StateFlow<List<WirRecord>> = combine(wirs, userRole, userProfile) { list, role, profile ->
+        RolePermissions.filterWirsForRole(list, role, profile?.companyId.orEmpty())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val soilTests: StateFlow<List<SoilTestRecord>> = dao.observeSoilTests()
         .map { list -> list.map { it.toDomain() } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val roleFilteredSoilTests: StateFlow<List<SoilTestRecord>> = combine(soilTests, userRole, userProfile) { list, role, profile ->
+        RolePermissions.filterSoilTestsForRole(list, role, profile?.companyId.orEmpty())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val labTests: StateFlow<List<LabTestRecord>> = dao.observeLabTests()
         .map { list -> list.map { it.toDomain() } }
@@ -134,12 +154,30 @@ class MainViewModel(
     val auditLogs: StateFlow<List<LocalAuditLogEntity>> = dao.observeAuditLogs()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val proposals: StateFlow<List<LocalProposalEntity>> = dao.observeProposals()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val roadProgressMap: StateFlow<Map<String, RoadProgressSummary>> =
         combine(allRoads, deliverySections, wirs) { roads, secs, wirList ->
             roads.associate { road ->
                 road.code to WirEngine.computeRoadProgress(road, secs, wirList)
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val completenessChecklist: StateFlow<List<CompletenessCheckItem>> =
+        combine(preferences, allRoads, stationRows, labTests, roleFilteredSoilTests) { prefs, roads, stations, labs, soils ->
+            Triple(prefs.activeProjectId, roads, Triple(stations, labs, soils))
+        }.combine(combine(roleFilteredWirs, outboxItems) { w, o -> w to o }) { left, right ->
+            ProjectCompletenessEngine.evaluate(
+                activeProjectId = left.first,
+                roads = left.second,
+                stationRows = left.third.first,
+                labTests = left.third.second,
+                soilTests = left.third.third,
+                wirs = right.first,
+                outboxCount = right.second.size,
+            )
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _selectedRoadCode = MutableStateFlow<String?>(null)
     val selectedRoadCode: StateFlow<String?> = _selectedRoadCode.asStateFlow()
@@ -156,7 +194,7 @@ class MainViewModel(
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
-    private val _aiAnswer = MutableStateFlow<String>("")
+    private val _aiAnswer = MutableStateFlow("")
     val aiAnswer: StateFlow<String> = _aiAnswer.asStateFlow()
 
     private val _aiLoading = MutableStateFlow(false)
@@ -167,12 +205,13 @@ class MainViewModel(
         observeRemoteStreams()
     }
 
+    private fun actorRoleCode(): String = userRole.value.code
+
     private fun loadInitialData() {
         viewModelScope.launch(Dispatchers.IO) {
             val bundle = GroundTruthLoader.loadFromAssets(getApplication())
             _groundTruth.value = bundle
 
-            // Seed delivery sections into local Room cache on first run
             if (deliverySections.value.isEmpty()) {
                 dao.upsertDeliverySections(bundle.deliverySections.map { it.toEntity() })
             }
@@ -201,9 +240,7 @@ class MainViewModel(
                 .catch { /* keep local cache active offline */ }
                 .collect { remoteList ->
                     if (remoteList.isNotEmpty()) {
-                        withContext(Dispatchers.IO) {
-                            dao.upsertWirs(remoteList.map { it.toEntity() })
-                        }
+                        withContext(Dispatchers.IO) { dao.upsertWirs(remoteList.map { it.toEntity() }) }
                     }
                 }
         }
@@ -212,9 +249,7 @@ class MainViewModel(
                 .catch { /* offline fallback */ }
                 .collect { remoteList ->
                     if (remoteList.isNotEmpty()) {
-                        withContext(Dispatchers.IO) {
-                            dao.upsertSoilTests(remoteList.map { it.toEntity() })
-                        }
+                        withContext(Dispatchers.IO) { dao.upsertSoilTests(remoteList.map { it.toEntity() }) }
                     }
                 }
         }
@@ -223,9 +258,7 @@ class MainViewModel(
                 .catch { /* offline fallback */ }
                 .collect { remoteList ->
                     if (remoteList.isNotEmpty()) {
-                        withContext(Dispatchers.IO) {
-                            dao.upsertLabTests(remoteList.map { it.toEntity() })
-                        }
+                        withContext(Dispatchers.IO) { dao.upsertLabTests(remoteList.map { it.toEntity() }) }
                     }
                 }
         }
@@ -250,54 +283,34 @@ class MainViewModel(
 
     fun parseWhatsAppInput(text: String) {
         val codes = allRoads.value.map { it.code }.toSet()
-        _parsedBatch.value = IngestionParsers.parseWhatsAppMessage(
-            rawText = text,
-            validRoadCodes = codes,
-        )
+        _parsedBatch.value = IngestionParsers.parseWhatsAppMessage(rawText = text, validRoadCodes = codes)
     }
 
     fun commitParsedDeliveries(items: List<ParsedLineItem>) {
-        if (items.isEmpty()) return
+        if (!RolePermissions.canImportDeliveriesOrGis(userRole.value)) {
+            _statusBanner.value = "صلاحيتك الحالية لا تسمح باعتماد الاستيراد"
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val entities = items.mapIndexed { idx, item ->
-                DeliverySection(
-                    id = "wa_${System.currentTimeMillis()}_$idx",
-                    company = item.company,
-                    roadCode = item.roadCode,
-                    layerCode = item.layerCode.code,
-                    fromM = item.fromM,
-                    toM = item.toM,
-                    date = item.date,
-                    note = "استيراد واتساب",
-                    source = "WHATSAPP",
-                ).toEntity()
-            }
-            dao.upsertDeliverySections(entities)
-            recordAudit("DELIVERY_IMPORT", "batch", "CREATE", "استيراد ${items.size} قطاع من الواتساب")
-            _statusBanner.value = "تم اعتماد ${items.size} قطاع وتحديث الخريطة والتقارير"
+            val count = actions.commitParsedDeliveries(items, actorRoleCode())
+            if (count > 0) _statusBanner.value = "تم اعتماد $count قطاع وتحديث الخريطة والتقارير (بدون تكرار)"
         }
     }
 
     fun importCsvDeliveries(csvText: String) {
+        if (!RolePermissions.canImportDeliveriesOrGis(userRole.value)) return
         viewModelScope.launch(Dispatchers.IO) {
-            val (sections, errors) = IngestionParsers.parseDeliveryCsv(csvText)
-            if (sections.isNotEmpty()) {
-                dao.upsertDeliverySections(sections.map { it.toEntity() })
-                recordAudit("DELIVERY_CSV", "csv", "CREATE", "استيراد ${sections.size} سجل CSV")
-            }
-            _statusBanner.value = "تم استيراد ${sections.size} قطاع (بحاجة لمراجعة: ${errors.size})"
+            val (ok, errs) = actions.importCsvDeliveries(csvText, actorRoleCode())
+            _statusBanner.value = "تم استيراد $ok قطاع (بحاجة لمراجعة: $errs)"
         }
     }
 
     fun importStationSheetCsv(csvText: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val rows = IngestionParsers.parseStationSheetCsv(
-                csvText,
-                preferences.value.constants.elevationToleranceMm,
-            )
+            val rows = IngestionParsers.parseStationSheetCsv(csvText, preferences.value.constants.elevationToleranceMm)
             if (rows.isNotEmpty()) {
                 dao.upsertStationSheetRows(rows.map { it.toEntity() })
-                recordAudit("STATION_SHEET", "sheet", "CREATE", "استيراد ${rows.size} نقطة من شيت المساحة")
+                actions.recordAudit("STATION_SHEET", "sheet", "CREATE", actorRoleCode(), "استيراد ${rows.size} نقطة من شيت المساحة")
             }
             _statusBanner.value = "تم تحميل ${rows.size} نقطة مساحية"
         }
@@ -305,16 +318,57 @@ class MainViewModel(
 
     fun importDxfText(dxfText: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val parsed = IngestionParsers.parseDxfPolylines(dxfText)
+            val parsed = actions.importDxfText(dxfText, actorRoleCode())
             if (parsed.isNotEmpty()) {
                 _extraRoads.value = (_extraRoads.value + parsed).distinctBy { it.code }
-                recordAudit("DXF_IMPORT", "roads", "CREATE", "استيراد ${parsed.size} محور من DXF")
-            }
-            _statusBanner.value = if (parsed.isNotEmpty()) {
-                "تم استيراد ${parsed.size} محور DXF"
+                _statusBanner.value = "تم استيراد ${parsed.size} محور DXF"
             } else {
-                "لم يتم العثور على خطوط LWPOLYLINE في ملف DXF"
+                _statusBanner.value = "لم يتم العثور على خطوط LWPOLYLINE في ملف DXF"
             }
+        }
+    }
+
+    fun importKmlOrKmzBytes(fileName: String, bytes: ByteArray) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsed = runCatching { actions.importKmlOrKmz(fileName, bytes, actorRoleCode()) }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) {
+                _extraRoads.value = (_extraRoads.value + parsed).distinctBy { it.code }
+                _statusBanner.value = "تم استيراد ${parsed.size} مسار من $fileName"
+            } else {
+                _statusBanner.value = "تعذر قراءة مسارات صالحة من $fileName"
+            }
+        }
+    }
+
+    fun submitVoiceProposal(transcript: String) {
+        if (transcript.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val author = userProfile.value?.displayName ?: user.displayName ?: "مهندس"
+            val company = userProfile.value?.companyId?.ifBlank { "الخليج" } ?: "الخليج"
+            val entity = actions.submitVoiceProposal(
+                transcript = transcript,
+                authorName = author,
+                companyId = company,
+                actorRoleCode = actorRoleCode(),
+                aiEnabled = preferences.value.aiCopilotEnabled,
+                contextSummary = buildProjectSummaryString(),
+            )
+            _statusBanner.value = if (entity.requiresCoreApproval) {
+                "تم إرسال المقترح لانتظار موافقة مدير النظام (${entity.targetRoadCode})"
+            } else {
+                "تم حفظ الملاحظة الميدانية (${entity.targetRoadCode})"
+            }
+        }
+    }
+
+    fun decideProposalAdmin(proposal: LocalProposalEntity, approve: Boolean) {
+        if (!RolePermissions.canManageUsersAndSettings(userRole.value)) {
+            _statusBanner.value = "اعتماد المقترحات متاح لمدير النظام فقط"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            actions.decideProposalAdmin(proposal, approve, actorRoleCode())
+            _statusBanner.value = if (approve) "تم اعتماد المقترح وتطبيقه" else "تم رفض المقترح"
         }
     }
 
@@ -364,58 +418,15 @@ class MainViewModel(
         attemptNo: Int = 1,
         bypassPrerequisite: Boolean = false,
     ) {
+        if (!RolePermissions.canCreateOrSubmitWir(userRole.value)) {
+            _statusBanner.value = "صلاحيتك الحالية للعرض فقط — تواصل مع مدير النظام للتفعيل"
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val id = "wir_${UUID.randomUUID().toString().take(10)}"
-            val reqNo = "WIR-${roadCode.replace(" ", "")}-${System.currentTimeMillis() % 10000}"
-            val status = if (submitImmediately) WirStatus.SUBMITTED else WirStatus.DRAFT
-            val record = WirRecord(
-                id = id,
-                userId = user.uid,
-                memberUids = listOf(user.uid),
-                reqNo = reqNo,
-                projectId = preferences.value.activeProjectId,
-                companyId = company.ifBlank { "الخليج" },
-                roadCode = roadCode,
-                element = side,
-                layerCode = layer,
-                layerDepthM = depthM,
-                fromStationM = fromM,
-                toStationM = toM,
-                widthM = widthM,
-                inspectionDescription = description,
-                status = status,
-                overallOutcome = WirOutcome.PENDING,
-                attemptNo = attemptNo,
-                supersedesWirId = supersedesWirId,
-                qcName = userProfile.value?.displayName ?: user.displayName ?: "مهندس جودة",
-                qrToken = "QR-$reqNo",
-                syncStatus = "PENDING",
-            )
-            dao.upsertWir(record.toEntity())
-            val res = firestoreRepo.createWir(record, user.uid)
-            if (res.isSuccess) {
-                dao.upsertWir(record.copy(syncStatus = "SYNCED").toEntity())
-                _statusBanner.value = "تم حفظ وإرسال طلب الفحص $reqNo"
-            } else {
-                dao.upsertOutbox(
-                    SyncOutboxEntity(
-                        idempotencyKey = "wir_create_$id",
-                        entityType = "WIR_CREATE",
-                        entityId = id,
-                        payloadJson = id,
-                        retryCount = 0,
-                        lastError = res.exceptionOrNull()?.message ?: "Offline",
-                        status = "PENDING",
-                        createdAtMillis = System.currentTimeMillis(),
-                    ),
-                )
-                _statusBanner.value = "تم الحفظ محلياً (قائمة الانتظار للمزامنة): $reqNo"
-            }
-            recordAudit(
-                entity = "WIR",
-                entityId = id,
-                action = if (submitImmediately) "SUBMIT" else "CREATE",
-                summary = "$reqNo | $roadCode ${StationUtils.formatStationRange(fromM, toM)} (${layer.arName})${if (bypassPrerequisite) " [تجاوز استثنائي]" else ""}",
+            val qcName = userProfile.value?.displayName ?: user.displayName ?: "مهندس جودة"
+            _statusBanner.value = actions.createAndSubmitWir(
+                preferences.value.activeProjectId, roadCode, company, layer, side, fromM, toM,
+                depthM, widthM, description, submitImmediately, supersedesWirId, attemptNo, bypassPrerequisite, qcName, actorRoleCode(),
             )
         }
     }
@@ -426,59 +437,23 @@ class MainViewModel(
         surveyComments: String,
         consultantComments: String,
     ) {
+        if (!RolePermissions.canDecideWir(userRole.value)) {
+            _statusBanner.value = "اعتماد القرارات متاح للاستشاري أو المساحة أو المالك فقط"
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
-            val tiled = WirEngine.tileSegments(wir.fromStationM, wir.toStationM, segments)
-            val outcome = WirEngine.deriveOverallOutcome(tiled)
-            val updated = wir.copy(
-                status = WirStatus.DECIDED,
-                overallOutcome = outcome,
-                segments = tiled,
-                surveyComments = surveyComments,
-                consultantComments = consultantComments,
-                qaName = userProfile.value?.displayName ?: AppCredits.CREATOR_AR,
-                qrToken = wir.qrToken.ifBlank { "QR-${wir.reqNo}" },
-                version = wir.version + 1,
-                updatedAtMillis = System.currentTimeMillis(),
-                syncStatus = "PENDING",
-            )
-            dao.upsertWir(updated.toEntity())
-            val res = firestoreRepo.updateWir(updated)
-            if (res.isSuccess) {
-                dao.upsertWir(updated.copy(syncStatus = "SYNCED").toEntity())
-            } else {
-                dao.upsertOutbox(
-                    SyncOutboxEntity(
-                        idempotencyKey = "wir_upd_${wir.id}_${updated.version}",
-                        entityType = "WIR_UPDATE",
-                        entityId = wir.id,
-                        payloadJson = wir.id,
-                        retryCount = 0,
-                        lastError = res.exceptionOrNull()?.message ?: "Offline",
-                        status = "PENDING",
-                        createdAtMillis = System.currentTimeMillis(),
-                    ),
-                )
-            }
-            recordAudit(
-                entity = "WIR",
-                entityId = wir.id,
-                action = "DECIDE",
-                summary = "${wir.reqNo} -> ${outcome.arName} (${tiled.size} قطاعات)",
-            )
-            _statusBanner.value = "تم اعتماد قرار الفحص: ${outcome.arName}"
+            val qaName = userProfile.value?.displayName ?: AppCredits.CREATOR_AR
+            val outcomeAr = actions.decideWirWithSegments(wir, segments, surveyComments, consultantComments, qaName, actorRoleCode())
+            _statusBanner.value = "تم اعتماد قرار الفحص: $outcomeAr"
         }
     }
 
     fun withdrawWir(wir: WirRecord) {
         viewModelScope.launch(Dispatchers.IO) {
-            val updated = wir.copy(
-                status = WirStatus.WITHDRAWN,
-                version = wir.version + 1,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+            val updated = wir.copy(status = WirStatus.WITHDRAWN, version = wir.version + 1, updatedAtMillis = System.currentTimeMillis())
             dao.upsertWir(updated.toEntity())
             firestoreRepo.updateWir(updated)
-            recordAudit("WIR", wir.id, "WITHDRAW", "سحب الطلب ${wir.reqNo}")
+            actions.recordAudit("WIR", wir.id, "WITHDRAW", actorRoleCode(), "سحب الطلب ${wir.reqNo}")
             _statusBanner.value = "تم سحب الطلب ${wir.reqNo}"
         }
     }
@@ -490,85 +465,21 @@ class MainViewModel(
         stationM: Double,
         wirId: String,
         input: SandConeInput,
-        result: com.example.domain.SandConeResult,
+        result: SandConeResult,
         operatorName: String,
     ) {
+        if (!RolePermissions.canEditLabOrSoilTests(userRole.value)) return
         viewModelScope.launch(Dispatchers.IO) {
-            val id = "soil_${UUID.randomUUID().toString().take(10)}"
-            val testNo = "SC-${roadCode.replace(" ", "")}-${System.currentTimeMillis() % 10000}"
-            val rec = SoilTestRecord(
-                id = id,
-                userId = user.uid,
-                memberUids = listOf(user.uid),
-                testNo = testNo,
-                wirId = wirId,
-                companyId = company.ifBlank { "الخليج" },
-                roadCode = roadCode,
-                layerCode = layer.code,
-                stationM = stationM,
-                dryDensity = result.dryDensityGcm3,
-                moisturePct = result.moisturePct,
-                mdd = result.effectiveMddGcm3,
-                compactionPct = result.compactionPct,
-                requiredPct = input.requiredCompactionPct,
-                passed = result.passed,
-                oversizeCorrected = input.oversizeCorrected,
-                operatorName = operatorName,
-            )
-            dao.upsertSoilTest(rec.toEntity("PENDING"))
-            val res = firestoreRepo.createSoilTest(rec, user.uid)
-            if (res.isSuccess) {
-                dao.upsertSoilTest(rec.toEntity("SYNCED"))
-            } else {
-                dao.upsertOutbox(
-                    SyncOutboxEntity(
-                        idempotencyKey = "soil_$id",
-                        entityType = "SOIL_CREATE",
-                        entityId = id,
-                        payloadJson = id,
-                        retryCount = 0,
-                        lastError = res.exceptionOrNull()?.message ?: "Offline",
-                        status = "PENDING",
-                        createdAtMillis = System.currentTimeMillis(),
-                    ),
-                )
-            }
-            recordAudit(
-                entity = "SOIL_TEST",
-                entityId = id,
-                action = "CREATE",
-                summary = "$testNo | $roadCode ${StationUtils.formatStation(stationM)} | ${result.compactionPct}% (${if (result.passed) "ناجح" else "راسب"})",
-            )
+            val testNo = actions.saveSandConeTest(roadCode, company, layer, stationM, wirId, input, result, operatorName, actorRoleCode())
             _statusBanner.value = "تم تسجيل اختبار الدمك $testNo (${result.compactionPct}%)"
         }
     }
 
-    fun saveLabProctorTest(
-        testNo: String,
-        materialName: String,
-        layer: LayerCode,
-        mdd: Double,
-        omc: Double,
-    ) {
+    fun saveLabProctorTest(testNo: String, materialName: String, layer: LayerCode, mdd: Double, omc: Double) {
+        if (!RolePermissions.canEditLabOrSoilTests(userRole.value)) return
         viewModelScope.launch(Dispatchers.IO) {
-            val id = "lab_${UUID.randomUUID().toString().take(10)}"
-            val rec = LabTestRecord(
-                id = id,
-                userId = user.uid,
-                memberUids = listOf(user.uid),
-                testNo = testNo.ifBlank { "LAB-${System.currentTimeMillis() % 1000}" },
-                materialName = materialName,
-                layerCode = layer.code,
-                mdd = mdd,
-                omc = omc,
-            )
-            dao.upsertLabTest(rec.toEntity("PENDING"))
-            val res = firestoreRepo.createLabTest(rec, user.uid)
-            if (res.isSuccess) {
-                dao.upsertLabTest(rec.toEntity("SYNCED"))
-            }
-            recordAudit("LAB_TEST", id, "CREATE", "${rec.testNo} MDD=$mdd OMC=$omc%")
-            _statusBanner.value = "تم حفظ اختبار بروكتور ${rec.testNo}"
+            val savedNo = actions.saveLabProctorTest(testNo, materialName, layer, mdd, omc, actorRoleCode())
+            _statusBanner.value = "تم حفظ اختبار بروكتور $savedNo"
         }
     }
 
@@ -581,35 +492,7 @@ class MainViewModel(
 
     fun flushOutbox() {
         viewModelScope.launch(Dispatchers.IO) {
-            val pending = dao.getPendingOutbox()
-            var syncedCount = 0
-            for (item in pending) {
-                val res: Result<Unit> = when (item.entityType) {
-                    "WIR_CREATE" -> wirs.value.firstOrNull { it.id == item.entityId }?.let {
-                        firestoreRepo.createWir(it, user.uid)
-                    } ?: Result.success(Unit)
-                    "WIR_UPDATE" -> wirs.value.firstOrNull { it.id == item.entityId }?.let {
-                        firestoreRepo.updateWir(it)
-                    } ?: Result.success(Unit)
-                    "SOIL_CREATE" -> soilTests.value.firstOrNull { it.id == item.entityId }?.let {
-                        firestoreRepo.createSoilTest(it, user.uid)
-                    } ?: Result.success(Unit)
-                    else -> Result.success(Unit)
-                }
-                if (res.isSuccess) {
-                    dao.deleteOutbox(item.idempotencyKey)
-                    syncedCount++
-                } else {
-                    val nextRetries = item.retryCount + 1
-                    dao.upsertOutbox(
-                        item.copy(
-                            retryCount = nextRetries,
-                            lastError = res.exceptionOrNull()?.message ?: "Retry failed",
-                            status = if (nextRetries >= 3) "NEEDS_ATTENTION" else "PENDING",
-                        ),
-                    )
-                }
-            }
+            val syncedCount = actions.flushOutbox(wirs.value, soilTests.value)
             _statusBanner.value = "تمت مزامنة $syncedCount عنصر من قائمة الانتظار"
         }
     }
@@ -634,7 +517,7 @@ class MainViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val res = firestoreRepo.adminUpdateUser(targetUid, role, affiliation, entityName, companyId, active)
             if (res.isSuccess) {
-                recordAudit("USER_ADMIN", targetUid, "UPDATE", "تحديث صلاحية $targetUid -> ${role.code} (نشط=$active)")
+                actions.recordAudit("USER_ADMIN", targetUid, "UPDATE", actorRoleCode(), "تحديث صلاحية $targetUid -> ${role.code} (نشط=$active)")
                 _statusBanner.value = "تم تحديث صلاحيات المستخدم"
             } else {
                 _statusBanner.value = "تعذر تحديث المستخدم: ${res.exceptionOrNull()?.message}"
@@ -649,23 +532,7 @@ class MainViewModel(
         }
         viewModelScope.launch {
             _aiLoading.value = true
-            val gt = _groundTruth.value
-            val prog = roadProgressMap.value
-            val summary = buildString {
-                appendLine("إجمالي المحاور: ${allRoads.value.size}")
-                gt?.let {
-                    appendLine("موقف 154.5 كم (${it.asOf154Km}): فرمة ${it.comps154Total.formPct}%, أولى ${it.comps154Total.g1Pct}%, ثانية ${it.comps154Total.g2Pct}%, إجمالي موزون ${it.comps154Total.overallWeightedPct}%")
-                    appendLine("المجمع الخدمي 7 كم (${it.asOfComplex}): نسبة إجمالية ${it.complex7Total.overallWeightedPct}%")
-                    appendLine("الأحواض (${it.asOfBasins}): أحواض 6000م3 (${it.basinsTotal.count6000Done}/${it.basinsTotal.count6000Target})، أحواض 1000م3 (${it.basinsTotal.count1000Done}/${it.basinsTotal.count1000Target})")
-                }
-                appendLine("طلبات الفحص المسجلة: ${wirs.value.size}، اختبارات الدمك: ${soilTests.value.size}")
-                val sel = _selectedRoadCode.value
-                if (sel != null && prog[sel] != null) {
-                    val p = prog[sel]!!
-                    appendLine("المحور المحدد $sel: فرمة ${p.formPct.toInt()}%, أولى ${p.g1Pct.toInt()}%, ثانية ${p.g2Pct.toInt()}%")
-                }
-            }
-            aiRepo.streamEngineeringAnswer(question, summary)
+            aiRepo.streamEngineeringAnswer(question, buildProjectSummaryString())
                 .catch { err ->
                     _aiAnswer.value = "تعذر الاتصال بالمساعد الذكي: ${err.message ?: "تحقق من الشبكة"}"
                     _aiLoading.value = false
@@ -677,39 +544,36 @@ class MainViewModel(
         }
     }
 
+    private fun buildProjectSummaryString(): String = buildString {
+        val gt = _groundTruth.value
+        val prog = roadProgressMap.value
+        appendLine("إجمالي المحاور: ${allRoads.value.size}")
+        gt?.let {
+            appendLine("موقف 154.5 كم (${it.asOf154Km}): فرمة ${it.comps154Total.formPct}%, أولى ${it.comps154Total.g1Pct}%, ثانية ${it.comps154Total.g2Pct}%, إجمالي موزون ${it.comps154Total.overallWeightedPct}%")
+            appendLine("المجمع الخدمي 7 كم (${it.asOfComplex}): نسبة إجمالية ${it.complex7Total.overallWeightedPct}%")
+            appendLine("الأحواض (${it.asOfBasins}): أحواض 6000م3 (${it.basinsTotal.count6000Done}/${it.basinsTotal.count6000Target})، أحواض 1000م3 (${it.basinsTotal.count1000Done}/${it.basinsTotal.count1000Target})")
+        }
+        appendLine("طلبات الفحص المسجلة: ${roleFilteredWirs.value.size}، اختبارات الدمك: ${roleFilteredSoilTests.value.size}")
+        val sel = _selectedRoadCode.value
+        if (sel != null && prog[sel] != null) {
+            val p = prog[sel]!!
+            appendLine("المحور المحدد $sel: فرمة ${p.formPct.toInt()}%, أولى ${p.g1Pct.toInt()}%, ثانية ${p.g2Pct.toInt()}%")
+        }
+    }
+
     fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { settingsRepo.setThemeMode(mode) }
     fun setUxMode(mode: UxMode) = viewModelScope.launch { settingsRepo.setUxMode(mode) }
     fun setLanguage(lang: AppLanguage) = viewModelScope.launch { settingsRepo.setLanguage(lang) }
     fun setDigitMode(mode: DigitDisplayMode) = viewModelScope.launch { settingsRepo.setDigitMode(mode) }
     fun setSplashConfig(enabled: Boolean, sec: Float) = viewModelScope.launch { settingsRepo.setSplashConfig(enabled, sec) }
+    fun setReduceMotion(enabled: Boolean) = viewModelScope.launch { settingsRepo.setReduceMotion(enabled) }
+    fun setFontScale(scale: Float) = viewModelScope.launch { settingsRepo.setFontScale(scale) }
+    fun setOnboardingCompleted(done: Boolean) = viewModelScope.launch { settingsRepo.setOnboardingCompleted(done) }
+    fun setAppTitleOverride(title: String) = viewModelScope.launch { settingsRepo.setAppTitleOverride(title) }
+    fun setUserPin(pin: String) = viewModelScope.launch { settingsRepo.setUserPin(pin) }
+    fun clearUserPin() = viewModelScope.launch { settingsRepo.clearUserPin() }
     fun setAiCopilotEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAiCopilotEnabled(enabled) }
     fun setEnforcePrerequisite(enforce: Boolean) = viewModelScope.launch { settingsRepo.setEnforcePrerequisite(enforce) }
     fun setActiveProject(projectId: String) = viewModelScope.launch { settingsRepo.setActiveProject(projectId) }
     fun updateConstants(constants: ProjectConstants) = viewModelScope.launch { settingsRepo.updateConstants(constants) }
-
-    private suspend fun recordAudit(entity: String, entityId: String, action: String, summary: String) {
-        val logId = "aud_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
-        val roleCode = userProfile.value?.role ?: if (isCreatorEmail) UserRole.SUPER_ADMIN.code else UserRole.GUEST.code
-        dao.insertAuditLog(
-            LocalAuditLogEntity(
-                id = logId,
-                userId = user.uid,
-                entity = entity,
-                entityId = entityId,
-                action = action,
-                actorRole = roleCode,
-                summary = summary,
-                createdAtMillis = System.currentTimeMillis(),
-            ),
-        )
-        firestoreRepo.appendAuditLog(
-            uid = user.uid,
-            logId = logId,
-            entity = entity,
-            entityId = entityId,
-            action = action,
-            actorRole = roleCode,
-            summary = summary,
-        )
-    }
 }

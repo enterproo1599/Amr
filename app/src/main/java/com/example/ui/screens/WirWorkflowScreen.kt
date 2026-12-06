@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,14 +22,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Print
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -53,14 +46,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -72,16 +62,15 @@ import com.example.domain.AppLanguage
 import com.example.domain.LayerCode
 import com.example.domain.RoadAxis
 import com.example.domain.RoadSide
-import com.example.domain.SegmentGrade
 import com.example.domain.SoilTestRecord
 import com.example.domain.StationUtils
-import com.example.domain.WirEngine
 import com.example.domain.WirOutcome
 import com.example.domain.WirRecord
 import com.example.domain.WirSegment
 import com.example.domain.WirStatus
 import com.example.domain.WirValidationResult
 import com.example.ui.components.WirOutcomeBadge
+import com.example.ui.theme.LocalAlRifVisualConfig
 import com.example.ui.theme.StatusApproved
 import com.example.ui.theme.StatusPartial
 import com.example.ui.theme.StatusRejected
@@ -96,6 +85,8 @@ fun WirWorkflowScreen(
     prefillFromM: Double?,
     prefillToM: Double?,
     language: AppLanguage,
+    canCreate: Boolean = true,
+    canDecide: Boolean = true,
     onValidateDraft: (String, LayerCode, RoadSide, Double, Double, String, Boolean) -> WirValidationResult,
     onCreateWir: (String, String, LayerCode, RoadSide, Double, Double, Double, Double, String, Boolean, String, Int, Boolean) -> Unit,
     onDecideWir: (WirRecord, List<WirSegment>, String, String) -> Unit,
@@ -103,28 +94,23 @@ fun WirWorkflowScreen(
 ) {
     val context = LocalContext.current
     val isAr = language == AppLanguage.AR
+    val visualConfig = LocalAlRifVisualConfig.current
 
     var showCreateForm by remember(prefillRoadCode, prefillFromM) {
-        mutableStateOf(prefillRoadCode != null)
+        mutableStateOf(prefillRoadCode != null && canCreate)
     }
     var selectedWirForReview by remember { mutableStateOf<WirRecord?>(null) }
     var qrModalWir by remember { mutableStateOf<WirRecord?>(null) }
+    var printTargetWir by remember { mutableStateOf<WirRecord?>(null) }
     var statusFilter by remember { mutableStateOf("ALL") }
 
-    // Create form states (<60s Easy Mode)
-    var roadCode by remember(prefillRoadCode) {
-        mutableStateOf(prefillRoadCode ?: roads.firstOrNull()?.code ?: "MR1")
-    }
+    var roadCode by remember(prefillRoadCode) { mutableStateOf(prefillRoadCode ?: roads.firstOrNull()?.code ?: "MR1") }
     var roadExpanded by remember { mutableStateOf(false) }
     var company by remember { mutableStateOf("الخليج") }
     var layer by remember { mutableStateOf(LayerCode.FORM) }
     var side by remember { mutableStateOf(RoadSide.BOTH) }
-    var fromStationStr by remember(prefillFromM) {
-        mutableStateOf(StationUtils.formatStationPlain(prefillFromM ?: 0.0))
-    }
-    var toStationStr by remember(prefillToM) {
-        mutableStateOf(StationUtils.formatStationPlain(prefillToM ?: 200.0))
-    }
+    var fromStationStr by remember(prefillFromM) { mutableStateOf(StationUtils.formatStationPlain(prefillFromM ?: 0.0)) }
+    var toStationStr by remember(prefillToM) { mutableStateOf(StationUtils.formatStationPlain(prefillToM ?: 200.0)) }
     var depthStr by remember { mutableStateOf("0.25") }
     var widthStr by remember { mutableStateOf("10.0") }
     var description by remember { mutableStateOf("فحص واختبار دمك الطبقة قبل الاستلام") }
@@ -135,9 +121,7 @@ fun WirWorkflowScreen(
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(4),
-    ) { uris ->
-        attachedPhotos = uris
-    }
+    ) { uris -> attachedPhotos = uris }
 
     val filteredWirs = remember(wirs, statusFilter) {
         when (statusFilter) {
@@ -151,7 +135,7 @@ fun WirWorkflowScreen(
 
     Scaffold(
         floatingActionButton = {
-            if (!showCreateForm && selectedWirForReview == null) {
+            if (canCreate && !showCreateForm && selectedWirForReview == null) {
                 FloatingActionButton(
                     onClick = {
                         supersedesId = ""
@@ -161,7 +145,7 @@ fun WirWorkflowScreen(
                     containerColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.testTag("wir_new_fab"),
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "New WIR", tint = Color.White)
+                    Icon(Icons.Filled.Add, contentDescription = "New WIR", tint = MaterialTheme.colorScheme.onPrimary)
                 }
             }
         },
@@ -172,7 +156,7 @@ fun WirWorkflowScreen(
                 .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background),
         ) {
-            if (showCreateForm) {
+            if (showCreateForm && canCreate) {
                 val fromM = StationUtils.parseStation(fromStationStr) ?: 0.0
                 val toM = StationUtils.parseStation(toStationStr) ?: 0.0
                 val validation = remember(roadCode, layer, side, fromM, toM, supersedesId, enforcePrereq, wirs) {
@@ -204,11 +188,7 @@ fun WirWorkflowScreen(
                         }
                     }
 
-                    // Road selector
-                    ExposedDropdownMenuBox(
-                        expanded = roadExpanded,
-                        onExpandedChange = { roadExpanded = it },
-                    ) {
+                    ExposedDropdownMenuBox(expanded = roadExpanded, onExpandedChange = { roadExpanded = it }) {
                         OutlinedTextField(
                             value = roadCode,
                             onValueChange = {},
@@ -217,10 +197,7 @@ fun WirWorkflowScreen(
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = roadExpanded) },
                             modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth().testTag("wir_road_dropdown"),
                         )
-                        ExposedDropdownMenu(
-                            expanded = roadExpanded,
-                            onDismissRequest = { roadExpanded = false },
-                        ) {
+                        ExposedDropdownMenu(expanded = roadExpanded, onDismissRequest = { roadExpanded = false }) {
                             roads.forEach { r ->
                                 DropdownMenuItem(
                                     text = { Text("${r.code} (${r.primaryCompany})") },
@@ -244,22 +221,14 @@ fun WirWorkflowScreen(
                     Text(if (isAr) "الطبقة الهندسية:" else "Layer:", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(LayerCode.FORM, LayerCode.G1, LayerCode.G2).forEach { lyr ->
-                            FilterChip(
-                                selected = layer == lyr,
-                                onClick = { layer = lyr },
-                                label = { Text(if (isAr) lyr.arName else lyr.enName) },
-                            )
+                            FilterChip(selected = layer == lyr, onClick = { layer = lyr }, label = { Text(if (isAr) lyr.arName else lyr.enName) })
                         }
                     }
 
                     Text(if (isAr) "الجانب:" else "Side:", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         RoadSide.entries.forEach { s ->
-                            FilterChip(
-                                selected = side == s,
-                                onClick = { side = s },
-                                label = { Text(if (isAr) s.arName else s.enName) },
-                            )
+                            FilterChip(selected = side == s, onClick = { side = s }, label = { Text(if (isAr) s.arName else s.enName) })
                         }
                     }
 
@@ -279,32 +248,14 @@ fun WirWorkflowScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = depthStr,
-                            onValueChange = { depthStr = it },
-                            label = { Text(if (isAr) "السمك (م) DEFAULT" else "Depth (m)") },
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = widthStr,
-                            onValueChange = { widthStr = it },
-                            label = { Text(if (isAr) "العرض (م) DEFAULT" else "Width (m)") },
-                            modifier = Modifier.weight(1f),
-                        )
+                        OutlinedTextField(value = depthStr, onValueChange = { depthStr = it }, label = { Text(if (isAr) "السمك (م) DEFAULT" else "Depth (m)") }, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = widthStr, onValueChange = { widthStr = it }, label = { Text(if (isAr) "العرض (م) DEFAULT" else "Width (m)") }, modifier = Modifier.weight(1f))
                     }
 
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { description = it },
-                        label = { Text(if (isAr) "وصف الأعمال" else "Inspection Description") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text(if (isAr) "وصف الأعمال" else "Inspection Description") }, modifier = Modifier.fillMaxWidth())
 
-                    // Photo Picker (Zero-Permission Android Photo Picker)
                     OutlinedButton(
-                        onClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
+                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("wir_photo_picker_btn"),
                     ) {
                         Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
@@ -313,40 +264,21 @@ fun WirWorkflowScreen(
                     }
                     if (attachedPhotos.isNotEmpty()) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            attachedPhotos.forEach { uri ->
-                                AsyncImage(
-                                    model = uri,
-                                    contentDescription = "Site attachment",
-                                    modifier = Modifier.size(64.dp),
-                                )
-                            }
+                            attachedPhotos.forEach { uri -> AsyncImage(model = uri, contentDescription = "Site attachment", modifier = Modifier.size(64.dp)) }
                         }
                     }
 
-                    // Live Validation Warnings (Overlap / N-1 Layer Prerequisite / Range)
                     if (!validation.isValid) {
-                        Surface(
-                            color = Color(0xFFFEE2E2),
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth().testTag("wir_validation_banner"),
-                        ) {
+                        Surface(color = Color(0xFFFEE2E2), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().testTag("wir_validation_banner")) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 validation.rangeError?.let { Text("• $it", color = StatusRejected) }
                                 validation.resubmissionBoundsError?.let { Text("• $it", color = StatusRejected) }
                                 validation.overlaps.forEach { ov ->
-                                    Text(
-                                        "• تداخل مع الطلب ${ov.conflictingReqNo} في ${StationUtils.formatStationRange(ov.overlapFromM, ov.overlapToM)}",
-                                        color = StatusRejected,
-                                    )
+                                    Text("• تداخل مع الطلب ${ov.conflictingReqNo} في ${StationUtils.formatStationRange(ov.overlapFromM, ov.overlapToM)}", color = StatusRejected)
                                 }
                                 validation.prerequisiteGap?.let { gap ->
-                                    Text(
-                                        "• الطبقة السابقة (${gap.requiredLayer.arName}) غير معتمدة بالكامل في: ${gap.missingIntervals.joinToString(" ، ") { StationUtils.formatStationRange(it.fromM, it.toM) }}",
-                                        color = StatusRejected,
-                                    )
-                                    TextButton(onClick = { enforcePrereq = false }) {
-                                        Text("تجاوز استثنائي (بصلاحية المشرف)")
-                                    }
+                                    Text("• الطبقة السابقة (${gap.requiredLayer.arName}) غير معتمدة بالكامل في: ${gap.missingIntervals.joinToString(" ، ") { StationUtils.formatStationRange(it.fromM, it.toM) }}", color = StatusRejected)
+                                    TextButton(onClick = { enforcePrereq = false }) { Text("تجاوز استثنائي (بصلاحية المشرف)") }
                                 }
                             }
                         }
@@ -355,19 +287,9 @@ fun WirWorkflowScreen(
                     Button(
                         onClick = {
                             onCreateWir(
-                                roadCode,
-                                company,
-                                layer,
-                                side,
-                                fromM,
-                                toM,
-                                depthStr.toDoubleOrNull() ?: 0.25,
-                                widthStr.toDoubleOrNull() ?: 10.0,
-                                description,
-                                true,
-                                supersedesId,
-                                attemptNo,
-                                !enforcePrereq,
+                                roadCode, company, layer, side, fromM, toM,
+                                depthStr.toDoubleOrNull() ?: 0.25, widthStr.toDoubleOrNull() ?: 10.0,
+                                description, true, supersedesId, attemptNo, !enforcePrereq,
                             )
                             showCreateForm = false
                         },
@@ -384,6 +306,8 @@ fun WirWorkflowScreen(
                     wir = selectedWirForReview!!,
                     relatedTests = soilTests.filter { it.wirId == selectedWirForReview!!.id || it.roadCode == selectedWirForReview!!.roadCode },
                     isAr = isAr,
+                    canDecide = canDecide,
+                    canResubmit = canCreate,
                     onBack = { selectedWirForReview = null },
                     onSaveDecision = { segs, sc, cc ->
                         onDecideWir(selectedWirForReview!!, segs, sc, cc)
@@ -406,22 +330,12 @@ fun WirWorkflowScreen(
                         onWithdrawWir(selectedWirForReview!!)
                         selectedWirForReview = null
                     },
-                    onPrintPdf = {
-                        val wir = selectedWirForReview!!
-                        WirPdfPrinter.printWirSheet(
-                            context,
-                            wir,
-                            soilTests.filter { it.wirId == wir.id || it.roadCode == wir.roadCode },
-                        )
-                    },
+                    onPrintPdf = { printTargetWir = selectedWirForReview },
                     onShowQr = { qrModalWir = selectedWirForReview },
                 )
             } else {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (isAr) "طلبات فحص الأعمال (WIR)" else "Work Inspection Requests (WIR)",
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    Text(if (isAr) "طلبات فحص الأعمال (WIR)" else "Work Inspection Requests (WIR)", style = MaterialTheme.typography.titleLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(
                             "ALL" to (if (isAr) "الكل (${wirs.size})" else "All"),
@@ -442,7 +356,7 @@ fun WirWorkflowScreen(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = if (isAr) "لا توجد طلبات فحص في هذا التصنيف حالياً. اضغط (+) لإنشاء طلب في أقل من دقيقة." else "No WIRs yet. Tap (+) to create one.",
+                            text = if (isAr) "لا توجد طلبات فحص في هذا التصنيف حالياً." else "No WIRs yet.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -455,17 +369,11 @@ fun WirWorkflowScreen(
                         items(filteredWirs, key = { it.id }) { wir ->
                             Card(
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selectedWirForReview = wir }
-                                    .testTag("wir_card_${wir.id}"),
+                                border = visualConfig.cardBorder(),
+                                modifier = Modifier.fillMaxWidth().clickable { selectedWirForReview = wir }.testTag("wir_card_${wir.id}"),
                             ) {
                                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("${wir.reqNo} • ${wir.roadCode}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                         WirOutcomeBadge(wir.overallOutcome, wir.status, language)
                                     }
@@ -475,11 +383,7 @@ fun WirWorkflowScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     if (wir.attemptNo > 1) {
-                                        Text(
-                                            text = "إعادة تقديم (محاولة #${wir.attemptNo})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = StatusPartial,
-                                        )
+                                        Text("إعادة تقديم (محاولة #${wir.attemptNo})", style = MaterialTheme.typography.labelSmall, color = StatusPartial)
                                     }
                                 }
                             }
@@ -488,6 +392,23 @@ fun WirWorkflowScreen(
                 }
             }
         }
+    }
+
+    if (printTargetWir != null) {
+        val target = printTargetWir!!
+        DirectPrintOptionsDialog(
+            isAr = isAr,
+            onDismiss = { printTargetWir = null },
+            onPrint = { opts ->
+                printTargetWir = null
+                WirPdfPrinter.printWirSheet(
+                    context = context,
+                    wir = target,
+                    relatedTests = soilTests.filter { it.wirId == target.id || it.roadCode == target.roadCode },
+                    options = opts,
+                )
+            },
+        )
     }
 
     if (qrModalWir != null) {
@@ -505,216 +426,7 @@ fun WirWorkflowScreen(
                     Text("الحالة: ${w.overallOutcome.arName}", color = StatusApproved, fontWeight = FontWeight.Bold)
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { qrModalWir = null }) { Text("إغلاق") }
-            },
+            confirmButton = { TextButton(onClick = { qrModalWir = null }) { Text("إغلاق") } },
         )
-    }
-}
-
-@Composable
-private fun WirReviewDetailView(
-    wir: WirRecord,
-    relatedTests: List<SoilTestRecord>,
-    isAr: Boolean,
-    onBack: () -> Unit,
-    onSaveDecision: (List<WirSegment>, String, String) -> Unit,
-    onResubmitSegment: (WirSegment) -> Unit,
-    onWithdraw: () -> Unit,
-    onPrintPdf: () -> Unit,
-    onShowQr: () -> Unit,
-) {
-    val editableSegments = remember(wir.id) {
-        mutableStateListOf<WirSegment>().apply {
-            if (wir.segments.isNotEmpty()) {
-                addAll(wir.segments)
-            } else {
-                add(WirSegment(wir.fromStationM, wir.toStationM, SegmentGrade.A))
-            }
-        }
-    }
-    var splitStationInput by remember {
-        mutableStateOf(StationUtils.formatStationPlain((wir.fromStationM + wir.toStationM) / 2.0))
-    }
-    var surveyComments by remember { mutableStateOf(wir.surveyComments) }
-    var consultantComments by remember { mutableStateOf(wir.consultantComments) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text(if (isAr) "→ رجوع" else "← Back") }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onShowQr, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(Icons.Filled.QrCode2, contentDescription = "QR")
-                    Text(" QR")
-                }
-                OutlinedButton(onClick = onPrintPdf, modifier = Modifier.heightIn(min = 48.dp).testTag("wir_print_pdf_btn")) {
-                    Icon(Icons.Filled.Print, contentDescription = "PDF")
-                    Text(" PDF")
-                }
-            }
-        }
-
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(wir.reqNo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    WirOutcomeBadge(wir.overallOutcome, wir.status, if (isAr) AppLanguage.AR else AppLanguage.EN)
-                }
-                Text("${wir.roadCode} | ${wir.companyId} | ${wir.layerCode.arName} (${wir.element.arName})")
-                Text("المحطات: ${StationUtils.formatStationRange(wir.fromStationM, wir.toStationM)}")
-                if (wir.inspectionDescription.isNotBlank()) {
-                    Text(wir.inspectionDescription, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-
-        // Split Segment Tool (A / B / C / D)
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (isAr) "تقييم وتقسيم القطاعات (A / B / C / D)" else "Segment Split & Grading", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = splitStationInput,
-                        onValueChange = { splitStationInput = it },
-                        label = { Text(if (isAr) "محطة الفصل" else "Split at") },
-                        modifier = Modifier.weight(1f).testTag("wir_split_station_input"),
-                    )
-                    Button(
-                        onClick = {
-                            val sp = StationUtils.parseStation(splitStationInput)
-                            if (sp != null) {
-                                val next = WirEngine.splitSegmentAt(editableSegments.toList(), sp, SegmentGrade.C)
-                                editableSegments.clear()
-                                editableSegments.addAll(next)
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 52.dp).testTag("wir_split_button"),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null)
-                        Text(if (isAr) " تقسيم" else " Split")
-                    }
-                }
-
-                editableSegments.forEachIndexed { idx, seg ->
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = MaterialTheme.shapes.medium,
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "قطاع #${idx + 1}: ${StationUtils.formatStationRange(seg.fromM, seg.toM)} (${(seg.toM - seg.fromM).toInt()} م)",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                SegmentGrade.entries.forEach { g ->
-                                    FilterChip(
-                                        selected = seg.grade == g,
-                                        onClick = { editableSegments[idx] = seg.copy(grade = g) },
-                                        label = { Text(g.code) },
-                                    )
-                                }
-                            }
-                            if (!seg.grade.countsAsApproved && wir.status == WirStatus.DECIDED) {
-                                OutlinedButton(
-                                    onClick = { onResubmitSegment(seg) },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Icon(Icons.Filled.Replay, contentDescription = null)
-                                    Text(if (isAr) " إعادة تقديم هذا القطاع" else " Resubmit Segment")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = surveyComments,
-                    onValueChange = { surveyComments = it },
-                    label = { Text(if (isAr) "ملاحظات المساحة" else "Survey Comments") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = consultantComments,
-                    onValueChange = { consultantComments = it },
-                    label = { Text(if (isAr) "ملاحظات الاستشاري" else "Consultant Comments") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
-                val previewOutcome = WirEngine.deriveOverallOutcome(editableSegments)
-                Text(
-                    text = "النتيجة المجمعة: ${previewOutcome.arName}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (previewOutcome == WirOutcome.APPROVED) StatusApproved else StatusPartial,
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { onSaveDecision(editableSegments.toList(), surveyComments, consultantComments) },
-                        modifier = Modifier.weight(1f).heightIn(min = 50.dp).testTag("wir_decide_button"),
-                    ) {
-                        Text(if (isAr) "اعتماد القرار" else "Save Decision")
-                    }
-                    if (wir.status != WirStatus.DECIDED && wir.status != WirStatus.WITHDRAWN) {
-                        OutlinedButton(
-                            onClick = onWithdraw,
-                            modifier = Modifier.heightIn(min = 50.dp),
-                        ) {
-                            Text(if (isAr) "سحب" else "Withdraw")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (relatedTests.isNotEmpty()) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (isAr) "اختبارات الدمك المرتبطة (${relatedTests.size})" else "Related Soil Tests", style = MaterialTheme.typography.titleMedium)
-                    relatedTests.take(5).forEach { t ->
-                        Text(
-                            text = "${t.testNo} | ${StationUtils.formatStation(t.stationM)} | ${t.compactionPct}% (${if (t.passed) "ناجح" else "راسب"})",
-                            color = if (t.passed) StatusApproved else StatusRejected,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QrMatrixPreview(seed: String, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.background(Color.White).padding(8.dp)) {
-        val grid = 9
-        val cell = size.width / grid
-        val bytes = seed.toByteArray()
-        for (r in 0 until grid) {
-            for (c in 0 until grid) {
-                val isFinder = (r < 3 && c < 3) || (r < 3 && c >= grid - 3) || (r >= grid - 3 && c < 3)
-                val bit = if (isFinder) {
-                    (r == 0 || r == 2 || r == grid - 1 || r == grid - 3 || c == 0 || c == 2 || c == grid - 1 || c == grid - 3) || (r == 1 && c == 1)
-                } else {
-                    val b = bytes[(r * grid + c) % bytes.size].toInt()
-                    ((b shr ((r + c) % 5)) and 1) == 1
-                }
-                if (bit) {
-                    drawRect(
-                        color = Color.Black,
-                        topLeft = Offset(c * cell, r * cell),
-                        size = Size(cell, cell),
-                    )
-                }
-            }
-        }
     }
 }

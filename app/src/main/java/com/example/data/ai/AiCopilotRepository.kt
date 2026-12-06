@@ -83,6 +83,62 @@ class AiCopilotRepository {
             msg.contains("timeout")
     }
 
+    data class StructuredProposalDraft(
+        val summary: String,
+        val roadCode: String,
+        val layerCode: String,
+        val fromM: Double,
+        val toM: Double,
+        val requiresCoreApproval: Boolean,
+    )
+
+    suspend fun structureVoiceProposal(
+        transcript: String,
+        aiEnabled: Boolean,
+        projectContextSummary: String,
+    ): StructuredProposalDraft {
+        val redacted = redactPii(transcript)
+        // First extract deterministic engineering tokens locally so offline dictation works instantly
+        val parsedBatch = com.example.domain.IngestionParsers.parseWhatsAppMessage(redacted)
+        val first = parsedBatch.parsed.firstOrNull()
+        val fallbackSummary = if (first != null) {
+            "مقترح تعديل: ${first.roadCode} | ${first.layerCode.arName} | ${com.example.domain.StationUtils.formatStationPlain(first.fromM)} -> ${com.example.domain.StationUtils.formatStationPlain(first.toM)} (${first.company})"
+        } else {
+            redacted.take(220)
+        }
+        val requiresCore = redacted.contains("حذف") ||
+            redacted.contains("اعتماد") ||
+            redacted.contains("شركة") ||
+            redacted.contains("تعديل السماحية") ||
+            first == null
+
+        if (!aiEnabled) {
+            return StructuredProposalDraft(
+                summary = fallbackSummary,
+                roadCode = first?.roadCode ?: "MR1",
+                layerCode = first?.layerCode?.code ?: "form",
+                fromM = first?.fromM ?: 0.0,
+                toM = first?.toM ?: 200.0,
+                requiresCoreApproval = requiresCore,
+            )
+        }
+
+        val prompt = """
+            حوّل الملاحظة الصوتية الهندسية التالية إلى ملخص مقترح منظّم في سطرين بالعربية (بدون ذكر أي معلومات شخصية).
+            السياق: $projectContextSummary
+            النص: $redacted
+        """.trimIndent()
+        val aiSummary = runCatching { generateWithFallback(prompt) }.getOrDefault(fallbackSummary)
+        return StructuredProposalDraft(
+            summary = aiSummary.take(280),
+            roadCode = first?.roadCode ?: "MR1",
+            layerCode = first?.layerCode?.code ?: "form",
+            fromM = first?.fromM ?: 0.0,
+            toM = first?.toM ?: 200.0,
+            requiresCoreApproval = requiresCore,
+        )
+    }
+
     private fun redactPii(text: String): String = text
         .replace(Regex("""[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}"""), "[بريد-محجوب]")
         .replace(Regex("""\b01\d{9}\b"""), "[رقم-محجوب]")

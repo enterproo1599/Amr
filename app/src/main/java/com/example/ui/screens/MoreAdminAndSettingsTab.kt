@@ -1,0 +1,295 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.data.prefs.AppPreferences
+import com.example.data.remote.FsUserProfile
+import com.example.domain.Affiliation
+import com.example.domain.AppLanguage
+import com.example.domain.AppThemeMode
+import com.example.domain.DigitDisplayMode
+import com.example.domain.UserRole
+import com.example.domain.UxMode
+import com.example.ui.components.CreditFooterCard
+import com.example.ui.components.StyleguideDialog
+import com.example.ui.theme.LocalAlRifVisualConfig
+
+@Composable
+fun SettingsAndAdminTab(
+    preferences: AppPreferences,
+    userProfile: FsUserProfile?,
+    userRole: UserRole,
+    allUsers: List<FsUserProfile>,
+    isAr: Boolean,
+    onSetTheme: (AppThemeMode) -> Unit,
+    onSetUxMode: (UxMode) -> Unit,
+    onSetLanguage: (AppLanguage) -> Unit,
+    onSetDigits: (DigitDisplayMode) -> Unit,
+    onSetSplash: (Boolean, Float) -> Unit,
+    onSetReduceMotion: (Boolean) -> Unit,
+    onSetFontScale: (Float) -> Unit,
+    onSetUserPin: (String) -> Unit,
+    onClearUserPin: () -> Unit,
+    onReplayOnboarding: () -> Unit,
+    onSetAppTitleOverride: (String) -> Unit,
+    onSetAiEnabled: (Boolean) -> Unit,
+    onAdminUpdateUser: (String, UserRole, Affiliation, String, String, Boolean) -> Unit,
+    onSignOut: () -> Unit,
+) {
+    val visualConfig = LocalAlRifVisualConfig.current
+    var showStyleguide by remember { mutableStateOf(false) }
+    var showPinSetupDialog by remember { mutableStateOf(false) }
+    var titleDraft by remember(preferences.appTitleOverride) { mutableStateOf(preferences.appTitleOverride) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = visualConfig.cardBorder()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (isAr) "المظهر واللغة وإمكانية الوصول" else "Appearance & Accessibility", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        AppThemeMode.entries.forEach { m ->
+                            FilterChip(
+                                selected = preferences.themeMode == m,
+                                onClick = { onSetTheme(m) },
+                                label = { Text(if (isAr) m.arName else m.enName) },
+                                modifier = Modifier.testTag("settings_theme_${m.name}"),
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = preferences.language == AppLanguage.AR, onClick = { onSetLanguage(AppLanguage.AR) }, label = { Text("العربية (RTL)") })
+                        FilterChip(selected = preferences.language == AppLanguage.EN, onClick = { onSetLanguage(AppLanguage.EN) }, label = { Text("English") })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DigitDisplayMode.entries.forEach { d ->
+                            FilterChip(selected = preferences.digitMode == d, onClick = { onSetDigits(d) }, label = { Text(if (isAr) d.arName else d.enName) })
+                        }
+                    }
+                    Text(if (isAr) "وضع التشغيل:" else "UX Mode:", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        UxMode.entries.forEach { u ->
+                            FilterChip(selected = preferences.uxMode == u, onClick = { onSetUxMode(u) }, label = { Text(if (isAr) u.arName else u.enName) })
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isAr) "تقليل الحركة (Reduce Motion)" else "Reduce Motion")
+                        Switch(checked = preferences.reduceMotion, onCheckedChange = onSetReduceMotion)
+                    }
+                    Text("${if (isAr) "حجم الخط:" else "Font Scale:"} ${(preferences.fontScale * 100).toInt()}%")
+                    Slider(
+                        value = preferences.fontScale,
+                        onValueChange = onSetFontScale,
+                        valueRange = 1.0f..2.0f,
+                        modifier = Modifier.testTag("settings_font_scale_slider"),
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isAr) "تفعيل شاشة الترحيب" else "Enable Animated Splash")
+                        Switch(checked = preferences.splashEnabled, onCheckedChange = { onSetSplash(it, preferences.splashDurationSec) })
+                    }
+                    if (preferences.splashEnabled) {
+                        Text("مدة الترحيب: ${String.format("%.1f", preferences.splashDurationSec)} ث")
+                        Slider(value = preferences.splashDurationSec, onValueChange = { onSetSplash(true, it) }, valueRange = 0.5f..5.0f)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isAr) "تفعيل المساعد الذكي (اختياري)" else "Enable AI Copilot")
+                        Switch(checked = preferences.aiCopilotEnabled, onCheckedChange = onSetAiEnabled)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { showPinSetupDialog = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_pin_lock_btn"),
+                        ) {
+                            Icon(Icons.Filled.Lock, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (preferences.isPinLockEnabled) (if (isAr) "تعديل/إلغاء PIN" else "Manage PIN") else (if (isAr) "قفل PIN" else "Set PIN"))
+                        }
+                        OutlinedButton(
+                            onClick = { showStyleguide = true },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("settings_styleguide_btn"),
+                        ) {
+                            Icon(Icons.Filled.Palette, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isAr) "دليل الألوان" else "Styleguide")
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onReplayOnboarding,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("settings_replay_onboarding_btn"),
+                    ) {
+                        Icon(Icons.Filled.School, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isAr) "إعادة عرض دليل البدء السريع" else "Replay Quick-Start Guide")
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = visualConfig.cardBorder()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("الثوابت الهندسية (DEFAULT – verify against project specification)", fontWeight = FontWeight.Bold)
+                    Text("• حد الدمك لطبقة الفرمة والأساس المساعد: ${preferences.constants.requiredCompactionSubgradePct}% (DEFAULT)")
+                    Text("• سماحية المناسيب: ±${preferences.constants.elevationToleranceMm} مم (DEFAULT)")
+                    Text("• سماحية مطابقة طول الـ GIS: ±${preferences.constants.chainageReconciliationTolerancePct}% (DEFAULT)")
+                }
+            }
+        }
+
+        if (userRole == UserRole.SUPER_ADMIN || userProfile?.role == UserRole.SUPER_ADMIN.code || allUsers.isNotEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = visualConfig.cardBorder()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("إدارة النظام والمستخدمين (${allUsers.size})", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedTextField(
+                            value = titleDraft,
+                            onValueChange = { titleDraft = it },
+                            label = { Text(if (isAr) "عنوان الشريط العلوي المخصص (≤ 30 حرف)" else "Custom Header Title") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Button(
+                            onClick = { onSetAppTitleOverride(titleDraft) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text(if (isAr) "حفظ العنوان المخصص" else "Save Title")
+                        }
+                        allUsers.forEach { u ->
+                            Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${u.displayName} (${u.email ?: u.userId})", fontWeight = FontWeight.Bold)
+                                        Text("${u.role} • ${u.entityName}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    Switch(
+                                        checked = u.active,
+                                        onCheckedChange = { nextActive ->
+                                            val nextRole = if (nextActive && u.role == UserRole.GUEST.code) UserRole.CONTRACTOR else UserRole.fromCode(u.role)
+                                            onAdminUpdateUser(u.userId, nextRole, Affiliation.fromCode(u.affiliation), u.entityName, u.companyId.ifBlank { "الخليج" }, nextActive)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("sign_out_button"),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (isAr) "تسجيل الخروج" else "Sign Out")
+            }
+        }
+
+        item {
+            CreditFooterCard(language = preferences.language)
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showStyleguide) {
+        StyleguideDialog(language = preferences.language, onDismiss = { showStyleguide = false })
+    }
+
+    if (showPinSetupDialog) {
+        var newPin by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showPinSetupDialog = false },
+            title = { Text(if (isAr) "إعداد رمز القفل الشخصي (PIN)" else "Configure User PIN Lock") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (isAr) "أدخل رمزاً من 4 أرقام من اختيارك لتأمين التطبيق بعد الدخول." else "Enter a 4-digit PIN of your choice.")
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) newPin = it },
+                        label = { Text("PIN (4 digits)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetUserPin(newPin)
+                        showPinSetupDialog = false
+                    },
+                    enabled = newPin.length == 4,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (isAr) "تفعيل" else "Enable") }
+            },
+            dismissButton = {
+                Row {
+                    if (preferences.isPinLockEnabled) {
+                        TextButton(onClick = { onClearUserPin(); showPinSetupDialog = false }) {
+                            Text(if (isAr) "إلغاء القفل" else "Disable PIN")
+                        }
+                    }
+                    TextButton(onClick = { showPinSetupDialog = false }) {
+                        Text(if (isAr) "إغلاق" else "Cancel")
+                    }
+                }
+            },
+        )
+    }
+}

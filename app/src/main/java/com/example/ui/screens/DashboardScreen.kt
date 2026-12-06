@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.AddTask
-import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Science
@@ -55,15 +52,20 @@ import com.example.data.prefs.AppPreferences
 import com.example.data.remote.FsUserProfile
 import com.example.domain.AppCredits
 import com.example.domain.AppLanguage
+import com.example.domain.CompletenessCheckItem
 import com.example.domain.ExecutiveCompanyRow
 import com.example.domain.StationUtils
+import com.example.domain.UserRole
 import com.example.domain.WirRecord
 import com.example.domain.WirStatus
 import com.example.ui.components.CreditFooterCard
 import com.example.ui.components.LayerProgressRow
+import com.example.ui.components.OnboardingChecklistWizardCard
+import com.example.ui.components.PendingActivationBannerCard
+import com.example.ui.components.ProjectCompletenessChecklistCard
 import com.example.ui.theme.DesertGold
 import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.SlateNavy
+import com.example.ui.theme.LocalAlRifVisualConfig
 import com.example.ui.theme.StatusApproved
 import com.example.ui.theme.StatusPartial
 
@@ -71,15 +73,20 @@ import com.example.ui.theme.StatusPartial
 fun DashboardScreen(
     groundTruth: GroundTruthBundle?,
     userProfile: FsUserProfile?,
+    userRole: UserRole = UserRole.GUEST,
+    isPendingActivation: Boolean = false,
     preferences: AppPreferences,
     wirs: List<WirRecord>,
     outbox: List<SyncOutboxEntity>,
+    checklistItems: List<CompletenessCheckItem> = emptyList(),
     onSelectProject: (String) -> Unit,
     onQuickAction: (String) -> Unit,
     onFlushOutbox: () -> Unit,
+    onCompleteOnboarding: () -> Unit = {},
 ) {
     val isAr = preferences.language == AppLanguage.AR
     val activeProject = preferences.activeProjectId
+    val visualConfig = LocalAlRifVisualConfig.current
     val pendingWirs = wirs.count { it.status == WirStatus.SUBMITTED || it.status == WirStatus.SURVEY_REVIEW || it.status == WirStatus.CONSULTANT_REVIEW }
 
     LazyColumn(
@@ -89,37 +96,61 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Hero Banner Card
+        if (isPendingActivation) {
+            item {
+                PendingActivationBannerCard(
+                    isAr = isAr,
+                    displayName = userProfile?.displayName ?: "مهندس المشروع",
+                )
+            }
+        }
+
+        if (!preferences.onboardingCompleted && !isPendingActivation) {
+            item {
+                OnboardingChecklistWizardCard(
+                    isAr = isAr,
+                    onJumpStep = onQuickAction,
+                    onDismiss = onCompleteOnboarding,
+                )
+            }
+        }
+
+        // Hero Banner Card (skipped decorative image in high-contrast Sunlight Mode)
         item {
             Card(
                 shape = MaterialTheme.shapes.extraLarge,
+                border = visualConfig.cardBorder(),
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(152.dp),
+                        .height(if (visualConfig.isSunlight) 96.dp else 152.dp),
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_hero_banner_1796559958547),
-                        contentDescription = AppCredits.CLIENT_NAME_AR,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (!visualConfig.isSunlight) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_hero_banner_1796559958547),
+                            contentDescription = AppCredits.CLIENT_NAME_AR,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0x660B1220), Color(0xDD0B1220)),
-                                ),
+                                if (visualConfig.isSunlight) {
+                                    Brush.verticalGradient(listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surface))
+                                } else {
+                                    Brush.verticalGradient(listOf(Color(0x660B1220), Color(0xDD0B1220)))
+                                },
                             )
                             .padding(16.dp),
                     ) {
-                        Column(
-                            modifier = Modifier.align(Alignment.BottomStart),
-                        ) {
+                        val fg = if (visualConfig.isSunlight) MaterialTheme.colorScheme.onSurface else Color.White
+                        val roleBadgeColor = if (visualConfig.isSunlight) MaterialTheme.colorScheme.primary else Color(0xFFFBBF24)
+                        Column(modifier = Modifier.align(Alignment.BottomStart)) {
                             Text(
                                 text = if (isAr) {
                                     "مرحباً، ${userProfile?.displayName ?: "مهندس المشروع"}"
@@ -127,12 +158,12 @@ fun DashboardScreen(
                                     "Welcome, ${userProfile?.displayName ?: "Project Engineer"}"
                                 },
                                 style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
+                                color = fg,
                             )
                             Text(
-                                text = "${userProfile?.entityName ?: AppCredits.CONSULTANT_NAME_AR} • ${if (userProfile?.active == true) "نشط" else "حساب قيد التفعيل"}",
+                                text = "${userProfile?.entityName ?: AppCredits.CONSULTANT_NAME_AR} • ${if (isAr) userRole.arName else userRole.enName}",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xFFFBBF24),
+                                color = roleBadgeColor,
                             )
                         }
                     }
@@ -140,12 +171,13 @@ fun DashboardScreen(
             }
         }
 
-        // Outbox sync alert if pending items exist
+        // Outbox sync alert
         if (outbox.isNotEmpty()) {
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = MaterialTheme.shapes.medium,
+                    border = visualConfig.cardBorder(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -160,19 +192,13 @@ fun DashboardScreen(
                         ) {
                             Icon(Icons.Filled.CloudSync, contentDescription = null)
                             Text(
-                                text = if (isAr) {
-                                    "يوجد ${outbox.size} عناصر في انتظار المزامنة السحابية"
-                                } else {
-                                    "${outbox.size} offline item(s) waiting to sync"
-                                },
+                                text = if (isAr) "يوجد ${outbox.size} عناصر في انتظار المزامنة" else "${outbox.size} item(s) waiting to sync",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                         TextButton(
                             onClick = onFlushOutbox,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("dashboard_sync_button"),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("dashboard_sync_button"),
                         ) {
                             Text(if (isAr) "مزامنة الآن" else "Sync Now")
                         }
@@ -191,19 +217,19 @@ fun DashboardScreen(
                     selected = activeProject == "P1_154KM",
                     onClick = { onSelectProject("P1_154KM") },
                     label = { Text(if (isAr) "شبكة 154.5 كم" else "154.5 km Network") },
-                    modifier = Modifier.testTag("project_chip_154"),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("project_chip_154"),
                 )
                 FilterChip(
                     selected = activeProject == "P2_7KM",
                     onClick = { onSelectProject("P2_7KM") },
                     label = { Text(if (isAr) "المجمع الخدمي 7 كم" else "7 km Complex") },
-                    modifier = Modifier.testTag("project_chip_7km"),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("project_chip_7km"),
                 )
                 FilterChip(
                     selected = activeProject == "BASINS",
                     onClick = { onSelectProject("BASINS") },
                     label = { Text(if (isAr) "الأحواض" else "Basins") },
-                    modifier = Modifier.testTag("project_chip_basins"),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("project_chip_basins"),
                 )
             }
         }
@@ -212,74 +238,55 @@ fun DashboardScreen(
         item {
             if (groundTruth != null) {
                 when (activeProject) {
-                    "P2_7KM" -> {
-                        val t = groundTruth.complex7Total
-                        ExecutiveSummaryCard(
-                            title = if (isAr) "الموقف التنفيذي — المجمع الخدمي (7 كم)" else "Industrial Complex (7 km)",
-                            asOf = groundTruth.asOfComplex,
-                            totalRow = t,
-                            pendingWirs = pendingWirs,
-                            isAr = isAr,
-                        )
-                    }
+                    "P2_7KM" -> ExecutiveSummaryCard(
+                        title = if (isAr) "الموقف التنفيذي — المجمع الخدمي (7 كم)" else "Industrial Complex (7 km)",
+                        asOf = groundTruth.asOfComplex,
+                        totalRow = groundTruth.complex7Total,
+                        pendingWirs = pendingWirs,
+                        isAr = isAr,
+                    )
                     "BASINS" -> {
                         val bt = groundTruth.basinsTotal
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = visualConfig.cardBorder(),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = if (isAr) "الموقف التنفيذي — الأحواض" else "Basins Executive Summary",
-                                        style = MaterialTheme.typography.titleLarge,
-                                    )
-                                    Text(
-                                        text = StationUtils.bidiIsolate(groundTruth.asOfBasins),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(if (isAr) "الموقف التنفيذي — الأحواض" else "Basins Summary", style = MaterialTheme.typography.titleLarge)
+                                    Text(StationUtils.bidiIsolate(groundTruth.asOfBasins), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                 }
-                                LayerProgressRow(
-                                    label = if (isAr) "أحواض سعة 6000 م³" else "6000 m3 Basins",
-                                    percent = bt.pct6000,
-                                    detail = "${bt.count6000Done}/${bt.count6000Target} حوض",
-                                    barColor = EmeraldPrimary,
-                                )
-                                LayerProgressRow(
-                                    label = if (isAr) "أحواض سعة 1000 م³" else "1000 m3 Basins",
-                                    percent = bt.pct1000,
-                                    detail = "${bt.count1000Done}/${bt.count1000Target} حوض",
-                                    barColor = DesertGold,
-                                )
+                                LayerProgressRow(if (isAr) "أحواض سعة 6000 م³" else "6000 m3 Basins", bt.pct6000, "${bt.count6000Done}/${bt.count6000Target} حوض", EmeraldPrimary)
+                                LayerProgressRow(if (isAr) "أحواض سعة 1000 م³" else "1000 m3 Basins", bt.pct1000, "${bt.count1000Done}/${bt.count1000Target} حوض", DesertGold)
                             }
                         }
                     }
-                    else -> {
-                        ExecutiveSummaryCard(
-                            title = if (isAr) "الموقف التنفيذي — مشروع مزرعتك في مصر (154.5 كم)" else "154.5 km Network Progress",
-                            asOf = groundTruth.asOf154Km,
-                            totalRow = groundTruth.comps154Total,
-                            pendingWirs = pendingWirs,
-                            isAr = isAr,
-                        )
-                    }
+                    else -> ExecutiveSummaryCard(
+                        title = if (isAr) "الموقف التنفيذي — مشروع مزرعتك في مصر (154.5 كم)" else "154.5 km Network Progress",
+                        asOf = groundTruth.asOf154Km,
+                        totalRow = groundTruth.comps154Total,
+                        pendingWirs = pendingWirs,
+                        isAr = isAr,
+                    )
                 }
             }
         }
 
-        // Quick Actions (Responsive Grid)
+        // Project Completeness Checklist
+        if (checklistItems.isNotEmpty()) {
+            item {
+                ProjectCompletenessChecklistCard(
+                    items = checklistItems,
+                    isAr = isAr,
+                    onQuickAction = onQuickAction,
+                )
+            }
+        }
+
+        // Quick Actions
         item {
-            Text(
-                text = if (isAr) "إجراءات سريعة في الموقع" else "Field Quick Actions",
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Text(if (isAr) "إجراءات سريعة في الموقع" else "Field Quick Actions", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val twoColumns = maxWidth < 600.dp
@@ -310,12 +317,8 @@ fun DashboardScreen(
             }
         }
 
-        // Company Breakdown Cards
         item {
-            Text(
-                text = if (isAr) "موقف الشركات المنفذة" else "Contractors Breakdown",
-                style = MaterialTheme.typography.titleMedium,
-            )
+            Text(if (isAr) "موقف الشركات المنفذة" else "Contractors Breakdown", style = MaterialTheme.typography.titleMedium)
         }
 
         if (groundTruth != null) {
@@ -324,32 +327,26 @@ fun DashboardScreen(
                 "BASINS" -> emptyList()
                 else -> groundTruth.comps154Km
             }
-            items(rows, key = { it.company }) { row ->
-                CompanyProgressCard(row = row, isAr = isAr)
+            val visibleRows = if (userRole == UserRole.CONTRACTOR && !userProfile?.companyId.isNullOrBlank()) {
+                rows.filter { StationUtils.normalizeArabic(it.company) == StationUtils.normalizeArabic(userProfile!!.companyId) }
+                    .ifEmpty { rows }
+            } else {
+                rows
+            }
+            items(visibleRows, key = { it.company }) { row ->
+                CompanyProgressCard(row = row)
             }
             if (activeProject == "BASINS") {
                 items(groundTruth.basins, key = { it.company }) { bas ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = visualConfig.cardBorder(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(bas.company, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            LayerProgressRow(
-                                label = "أحواض 6000 م³",
-                                percent = bas.pct6000,
-                                detail = "${bas.count6000Done}/${bas.count6000Target}",
-                                barColor = EmeraldPrimary,
-                            )
-                            LayerProgressRow(
-                                label = "أحواض 1000 م³",
-                                percent = bas.pct1000,
-                                detail = "${bas.count1000Done}/${bas.count1000Target}",
-                                barColor = DesertGold,
-                            )
+                            LayerProgressRow("أحواض 6000 م³", bas.pct6000, "${bas.count6000Done}/${bas.count6000Target}", EmeraldPrimary)
+                            LayerProgressRow("أحواض 1000 م³", bas.pct1000, "${bas.count1000Done}/${bas.count1000Target}", DesertGold)
                         }
                     }
                 }
@@ -370,20 +367,15 @@ private fun ExecutiveSummaryCard(
     pendingWirs: Int,
     isAr: Boolean,
 ) {
+    val visualConfig = LocalAlRifVisualConfig.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = visualConfig.cardBorder(),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (visualConfig.isSunlight) 0.dp else 2.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
@@ -392,10 +384,7 @@ private fun ExecutiveSummaryCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                ) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(12.dp)) {
                     Text(
                         text = StationUtils.bidiIsolate("${totalRow.overallWeightedPct}%"),
                         style = MaterialTheme.typography.titleLarge,
@@ -406,33 +395,15 @@ private fun ExecutiveSummaryCard(
                 }
             }
 
-            LayerProgressRow(
-                label = if (isAr) "أعمال الفرمة" else "Subgrade (Forma)",
-                percent = totalRow.formPct,
-                detail = "${totalRow.formDoneM.toInt()} م.ط",
-                barColor = StatusApproved,
-            )
-            LayerProgressRow(
-                label = if (isAr) "الطبقة الأولى (تربة زلطية)" else "Subbase Layer 1",
-                percent = totalRow.g1Pct,
-                detail = "${totalRow.g1DoneM.toInt()} م.ط",
-                barColor = EmeraldPrimary,
-            )
-            LayerProgressRow(
-                label = if (isAr) "الطبقة الثانية (تربة زلطية)" else "Subbase Layer 2",
-                percent = totalRow.g2Pct,
-                detail = "${totalRow.g2DoneM.toInt()} م.ط",
-                barColor = DesertGold,
-            )
+            LayerProgressRow(if (isAr) "أعمال الفرمة" else "Subgrade", totalRow.formPct, "${totalRow.formDoneM.toInt()} م.ط", StatusApproved)
+            LayerProgressRow(if (isAr) "الطبقة الأولى (تربة زلطية)" else "Subbase 1", totalRow.g1Pct, "${totalRow.g1DoneM.toInt()} م.ط", EmeraldPrimary)
+            LayerProgressRow(if (isAr) "الطبقة الثانية (تربة زلطية)" else "Subbase 2", totalRow.g2Pct, "${totalRow.g2DoneM.toInt()} م.ط", DesertGold)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    text = if (isAr) "إجمالي الأطوال: ${totalRow.totalLengthKm} كم" else "Total Length: ${totalRow.totalLengthKm} km",
+                    text = if (isAr) "إجمالي الأطوال: ${totalRow.totalLengthKm} كم" else "Total: ${totalRow.totalLengthKm} km",
                     style = MaterialTheme.typography.labelLarge,
-                    color = SlateNavy,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = if (isAr) "طلبات WIR جارية: $pendingWirs" else "Active WIRs: $pendingWirs",
@@ -450,9 +421,11 @@ private fun QuickActionTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    val visualConfig = LocalAlRifVisualConfig.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = visualConfig.cardBorder(),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (visualConfig.isSunlight) 0.dp else 1.dp),
         modifier = modifier
             .heightIn(min = 76.dp)
             .clip(MaterialTheme.shapes.medium)
@@ -460,61 +433,34 @@ private fun QuickActionTile(
             .testTag("quick_action_${item.first}"),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxSize().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Icon(
-                    imageVector = item.third,
-                    contentDescription = item.second,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(8.dp),
-                )
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(10.dp)) {
+                Icon(imageVector = item.third, contentDescription = item.second, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(8.dp))
             }
-            Text(
-                text = item.second,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Text(text = item.second, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
 
 @Composable
-private fun CompanyProgressCard(row: ExecutiveCompanyRow, isAr: Boolean) {
+private fun CompanyProgressCard(row: ExecutiveCompanyRow) {
+    val visualConfig = LocalAlRifVisualConfig.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = visualConfig.cardBorder(),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${row.company} (${StationUtils.bidiIsolate("${row.totalLengthKm} كم")})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("${row.company} (${StationUtils.bidiIsolate("${row.totalLengthKm} كم")})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Surface(
                     color = if (row.overallWeightedPct >= 80.0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
                     shape = RoundedCornerShape(8.dp),
                 ) {
-                    Text(
-                        text = StationUtils.bidiIsolate("${row.overallWeightedPct}%"),
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
+                    Text(StationUtils.bidiIsolate("${row.overallWeightedPct}%"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
             LayerProgressRow("فرمة", row.formPct, "${row.formDoneM.toInt()} م.ط", StatusApproved)

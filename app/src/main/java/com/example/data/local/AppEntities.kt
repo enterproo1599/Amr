@@ -147,6 +147,23 @@ data class LocalAuditLogEntity(
     val createdAtMillis: Long,
 )
 
+@Entity(tableName = "local_proposals")
+data class LocalProposalEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val authorName: String,
+    val companyId: String,
+    val rawTranscript: String,
+    val structuredSummary: String,
+    val targetRoadCode: String,
+    val layerCode: String,
+    val fromM: Double,
+    val toM: Double,
+    val status: String, // PENDING_ADMIN, APPROVED, REJECTED
+    val requiresCoreApproval: Boolean,
+    val createdAtMillis: Long,
+)
+
 object LocalMappers {
     fun segmentsToJson(segments: List<WirSegment>): String {
         val arr = JSONArray()

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.GroundTruthLoader
 import com.example.domain.AppLanguage
@@ -51,6 +52,6 @@ class ExampleRobolectricTest {
             }
         }
         composeTestRule.onNodeWithTag("google_signin_button").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("credit_footer_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("credit_footer_card").performScrollTo().assertIsDisplayed()
     }
 }

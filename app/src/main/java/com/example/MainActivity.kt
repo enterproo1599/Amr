@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -56,23 +57,30 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.SettingsRepository
 import com.example.data.remote.FirestoreRepository
 import com.example.domain.AppCredits
 import com.example.domain.AppLanguage
+import com.example.domain.RolePermissions
 import com.example.ui.AuthUiState
 import com.example.ui.AuthViewModel
 import com.example.ui.MainViewModel
 import com.example.ui.components.AuthGateScreen
+import com.example.ui.components.CrashRecoveryScreen
+import com.example.ui.components.ExitConfirmationDialog
+import com.example.ui.components.PinLockOverlayScreen
 import com.example.ui.components.SplashOverlayScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.GisMapScreen
+import com.example.ui.screens.GuestShell
 import com.example.ui.screens.LabAndCompactionScreen
 import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.RoadsAndStationsScreen
 import com.example.ui.screens.WirWorkflowScreen
 import com.example.ui.theme.AlRifAlMasryTheme
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.launch
 
 sealed class AppDestination(
     val route: String,
@@ -100,61 +108,128 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Mandatory first call after super.onCreate for Firebase App Check & AI Logic
         configureAppCheck(this, intent)
+        CrashGuard.install(applicationContext)
         extractSharedText(intent)
         enableEdgeToEdge()
 
         setContent {
             val context = LocalContext.current
+            val scope = rememberCoroutineScope()
             val settingsRepo = remember { SettingsRepository(context.applicationContext) }
-            val prefs by settingsRepo.preferences.collectAsStateWithLifecycle(
-                initialValue = com.example.data.prefs.AppPreferences(),
-            )
+            val prefs by settingsRepo.preferences.collectAsStateWithLifecycle(initialValue = AppPreferences())
             val firestoreRepo = remember { FirestoreRepository(context.applicationContext) }
             val authViewModel: AuthViewModel = viewModel(
-                factory = viewModelFactory {
-                    initializer { AuthViewModel(firestoreRepo) }
-                },
+                factory = viewModelFactory { initializer { AuthViewModel(firestoreRepo) } },
             )
             val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 
+            var pendingCrash by remember { mutableStateOf(CrashGuard.readPendingCrash(context)) }
             var splashDismissed by rememberSaveable { mutableStateOf(false) }
+            var pinUnlocked by rememberSaveable { mutableStateOf(false) }
+            var showExitDialog by remember { mutableStateOf(false) }
 
-            LaunchedEffect(Unit) {
-                authViewModel.attemptAutoSignIn(context)
+            LaunchedEffect(pendingCrash) {
+                if (pendingCrash == null) {
+                    authViewModel.attemptAutoSignIn(context)
+                }
             }
 
             AlRifAlMasryTheme(
                 themeMode = prefs.themeMode,
                 language = prefs.language,
+                reduceMotion = prefs.reduceMotion,
+                fontScale = prefs.fontScale,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    when (val state = authState) {
-                        is AuthUiState.SignedIn -> {
-                            key(state.user.uid) {
-                                AuthenticatedShell(
-                                    user = state.user,
-                                    firestoreRepo = firestoreRepo,
-                                    settingsRepo = settingsRepo,
-                                    pendingSharedText = pendingSharedText,
-                                    onConsumeSharedText = { pendingSharedText = null },
-                                    onSignOut = { authViewModel.signOut(context) },
+                    when {
+                        pendingCrash != null -> {
+                            CrashRecoveryScreen(
+                                report = pendingCrash!!,
+                                language = prefs.language,
+                                onRetry = {
+                                    CrashGuard.clearCrashState(context)
+                                    pendingCrash = null
+                                    authViewModel.attemptAutoSignIn(context)
+                                },
+                                onEnterGuestMode = {
+                                    CrashGuard.clearCrashState(context)
+                                    pendingCrash = null
+                                    authViewModel.enterGuestMode()
+                                },
+                            )
+                        }
+                        authState is AuthUiState.Guest -> {
+                            BackHandler { showExitDialog = true }
+                            GuestShell(
+                                preferences = prefs,
+                                onRequestSignIn = { authViewModel.exitGuestToLogin() },
+                                onSetTheme = { m -> scope.launch { settingsRepo.setThemeMode(m) } },
+                                onSetLanguage = { l -> scope.launch { settingsRepo.setLanguage(l) } },
+                                onSetReduceMotion = { r -> scope.launch { settingsRepo.setReduceMotion(r) } },
+                                onSetFontScale = { f -> scope.launch { settingsRepo.setFontScale(f) } },
+                            )
+                        }
+                        authState is AuthUiState.SignedIn -> {
+                            val signedInUser = (authState as AuthUiState.SignedIn).user
+                            if (prefs.isPinLockEnabled && !pinUnlocked) {
+                                PinLockOverlayScreen(
+                                    expectedHash = prefs.pinLockHash,
+                                    salt = prefs.pinLockSalt,
+                                    language = prefs.language,
+                                    onUnlocked = { pinUnlocked = true },
+                                    onFallbackReauthenticate = {
+                                        pinUnlocked = false
+                                        authViewModel.signOut(context)
+                                    },
                                 )
+                            } else {
+                                key(signedInUser.uid) {
+                                    AuthenticatedShell(
+                                        user = signedInUser,
+                                        firestoreRepo = firestoreRepo,
+                                        settingsRepo = settingsRepo,
+                                        pendingSharedText = pendingSharedText,
+                                        onConsumeSharedText = { pendingSharedText = null },
+                                        onRequestExitConfirmation = { showExitDialog = true },
+                                        onSignOut = {
+                                            pinUnlocked = false
+                                            authViewModel.signOut(context)
+                                        },
+                                    )
+                                }
                             }
                         }
                         else -> {
+                            BackHandler { showExitDialog = true }
                             AuthGateScreen(
-                                authState = state,
+                                authState = authState,
                                 language = prefs.language,
+                                themeMode = prefs.themeMode,
+                                appTitleOverride = prefs.appTitleOverride,
                                 onSignInClick = { authViewModel.signInWithGoogle(context) },
+                                onGuestEntryClick = { authViewModel.enterGuestMode() },
+                                onToggleLanguage = { l -> scope.launch { settingsRepo.setLanguage(l) } },
+                                onCycleTheme = { t -> scope.launch { settingsRepo.setThemeMode(t) } },
                             )
                         }
                     }
 
-                    if (prefs.splashEnabled && !splashDismissed) {
+                    if (prefs.splashEnabled && !splashDismissed && pendingCrash == null) {
                         SplashOverlayScreen(
                             durationSec = prefs.splashDurationSec,
                             language = prefs.language,
                             onFinished = { splashDismissed = true },
+                        )
+                    }
+
+                    if (showExitDialog) {
+                        ExitConfirmationDialog(
+                            language = prefs.language,
+                            onConfirmExit = {
+                                showExitDialog = false
+                                finishAffinity()
+                            },
+                            onDismiss = { showExitDialog = false },
                         )
                     }
                 }
@@ -185,6 +260,7 @@ private fun AuthenticatedShell(
     settingsRepo: SettingsRepository,
     pendingSharedText: String?,
     onConsumeSharedText: () -> Unit,
+    onRequestExitConfirmation: () -> Unit,
     onSignOut: () -> Unit,
 ) {
     val application = LocalContext.current.applicationContext as android.app.Application
@@ -200,14 +276,19 @@ private fun AuthenticatedShell(
     val allRoads by vm.allRoads.collectAsStateWithLifecycle()
     val progressMap by vm.roadProgressMap.collectAsStateWithLifecycle()
     val userProfile by vm.userProfile.collectAsStateWithLifecycle()
+    val userRole by vm.userRole.collectAsStateWithLifecycle()
+    val isPendingActivation by vm.isPendingActivation.collectAsStateWithLifecycle()
     val allUsers by vm.allUsersForAdmin.collectAsStateWithLifecycle()
-    val wirs by vm.wirs.collectAsStateWithLifecycle()
-    val soilTests by vm.soilTests.collectAsStateWithLifecycle()
+    val wirs by vm.roleFilteredWirs.collectAsStateWithLifecycle()
+    val soilTests by vm.roleFilteredSoilTests.collectAsStateWithLifecycle()
     val labTests by vm.labTests.collectAsStateWithLifecycle()
+    val deliverySections by vm.deliverySections.collectAsStateWithLifecycle()
     val stationRows by vm.stationRows.collectAsStateWithLifecycle()
     val calibrations by vm.calibrations.collectAsStateWithLifecycle()
     val outbox by vm.outboxItems.collectAsStateWithLifecycle()
     val auditLogs by vm.auditLogs.collectAsStateWithLifecycle()
+    val proposals by vm.proposals.collectAsStateWithLifecycle()
+    val checklist by vm.completenessChecklist.collectAsStateWithLifecycle()
     val selectedRoadCode by vm.selectedRoadCode.collectAsStateWithLifecycle()
     val gpsSnap by vm.gpsSnap.collectAsStateWithLifecycle()
     val sharedInboxText by vm.sharedInboxText.collectAsStateWithLifecycle()
@@ -223,16 +304,13 @@ private fun AuthenticatedShell(
     var prefillRoad by remember { mutableStateOf<String?>(null) }
     var prefillFrom by remember { mutableStateOf<Double?>(null) }
     var prefillTo by remember { mutableStateOf<Double?>(null) }
-
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(pendingSharedText) {
         if (!pendingSharedText.isNullOrBlank()) {
             vm.onIncomingSharedText(pendingSharedText)
             onConsumeSharedText()
-            navController.navigate(AppDestination.More.route) {
-                launchSingleTop = true
-            }
+            navController.navigate(AppDestination.More.route) { launchSingleTop = true }
         }
     }
 
@@ -245,15 +323,16 @@ private fun AuthenticatedShell(
 
     fun navigateTab(route: String) {
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             restoreState = true
         }
     }
 
     val isAr = preferences.language == AppLanguage.AR
+    val headerTitle = preferences.appTitleOverride.ifBlank {
+        if (isAr) "الريف المصرى — ${AppCredits.CONSULTANT_NAME_AR.take(20)}" else "Al-Rif Al-Masry QC"
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 840.dp
@@ -263,16 +342,8 @@ private fun AuthenticatedShell(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    title = {
-                        Text(
-                            text = if (isAr) "الريف المصرى — ${AppCredits.CONSULTANT_NAME_AR.take(20)}" else "Al-Rif Al-Masry QC",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                    ),
+                    title = { Text(text = headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 )
             },
             bottomBar = {
@@ -291,11 +362,7 @@ private fun AuthenticatedShell(
                 }
             },
         ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-            ) {
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                 if (useRail) {
                     NavigationRail {
                         AppDestination.all.forEach { dest ->
@@ -316,15 +383,20 @@ private fun AuthenticatedShell(
                     modifier = Modifier.weight(1f).fillMaxSize(),
                 ) {
                     composable(AppDestination.Home.route) {
+                        BackHandler { onRequestExitConfirmation() }
                         DashboardScreen(
                             groundTruth = groundTruth,
                             userProfile = userProfile,
+                            userRole = userRole,
+                            isPendingActivation = isPendingActivation,
                             preferences = preferences,
                             wirs = wirs,
                             outbox = outbox,
+                            checklistItems = checklist,
                             onSelectProject = vm::setActiveProject,
                             onQuickAction = { actionRoute -> navigateTab(actionRoute) },
                             onFlushOutbox = vm::flushOutbox,
+                            onCompleteOnboarding = { vm.setOnboardingCompleted(true) },
                         )
                     }
                     composable(AppDestination.Map.route) {
@@ -335,8 +407,12 @@ private fun AuthenticatedShell(
                             selectedRoadCode = selectedRoadCode,
                             gpsSnap = gpsSnap,
                             language = preferences.language,
+                            canCreateWir = RolePermissions.canCreateOrSubmitWir(userRole),
+                            canImportGis = RolePermissions.canImportDeliveriesOrGis(userRole),
                             onSelectRoad = vm::selectRoad,
                             onGpsFix = vm::snapGpsCoordinate,
+                            onImportKmlOrKmz = vm::importKmlOrKmzBytes,
+                            onImportDxf = vm::importDxfText,
                             onOpenCreateWirForRoad = { code, fromM, toM ->
                                 prefillRoad = code
                                 prefillFrom = fromM
@@ -371,6 +447,8 @@ private fun AuthenticatedShell(
                             prefillFromM = prefillFrom,
                             prefillToM = prefillTo,
                             language = preferences.language,
+                            canCreate = RolePermissions.canCreateOrSubmitWir(userRole),
+                            canDecide = RolePermissions.canDecideWir(userRole),
                             onValidateDraft = vm::validateWirDraft,
                             onCreateWir = { r, c, l, s, fm, tm, dm, wm, desc, sub, supId, att, bypass ->
                                 prefillRoad = null
@@ -401,8 +479,11 @@ private fun AuthenticatedShell(
                             groundTruth = groundTruth,
                             roads = allRoads,
                             progressMap = progressMap,
+                            deliverySections = deliverySections,
+                            proposals = proposals,
                             preferences = preferences,
                             userProfile = userProfile,
+                            userRole = userRole,
                             allUsers = allUsers,
                             outbox = outbox,
                             auditLogs = auditLogs,
@@ -415,6 +496,9 @@ private fun AuthenticatedShell(
                             onCommitParsed = vm::commitParsedDeliveries,
                             onImportCsvDeliveries = vm::importCsvDeliveries,
                             onImportDxf = vm::importDxfText,
+                            onImportKmlOrKmz = vm::importKmlOrKmzBytes,
+                            onSubmitVoiceProposal = vm::submitVoiceProposal,
+                            onDecideProposalAdmin = vm::decideProposalAdmin,
                             onFlushOutbox = vm::flushOutbox,
                             onAskAi = vm::askAiCopilot,
                             onSetTheme = vm::setThemeMode,
@@ -422,6 +506,15 @@ private fun AuthenticatedShell(
                             onSetLanguage = vm::setLanguage,
                             onSetDigits = vm::setDigitMode,
                             onSetSplash = vm::setSplashConfig,
+                            onSetReduceMotion = vm::setReduceMotion,
+                            onSetFontScale = vm::setFontScale,
+                            onSetUserPin = vm::setUserPin,
+                            onClearUserPin = vm::clearUserPin,
+                            onReplayOnboarding = {
+                                vm.setOnboardingCompleted(false)
+                                navigateTab(AppDestination.Home.route)
+                            },
+                            onSetAppTitleOverride = vm::setAppTitleOverride,
                             onSetAiEnabled = vm::setAiCopilotEnabled,
                             onAdminUpdateUser = vm::updateUserRoleAdmin,
                             onSignOut = onSignOut,

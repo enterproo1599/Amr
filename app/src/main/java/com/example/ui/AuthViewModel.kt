@@ -32,6 +32,7 @@ sealed interface AuthUiState {
     data object Checking : AuthUiState
     data object SignedOut : AuthUiState
     data object SigningIn : AuthUiState
+    data object Guest : AuthUiState
     data class SignedIn(val user: FirebaseUser) : AuthUiState
     data class Error(val messageAr: String, val messageEn: String) : AuthUiState
 }
@@ -49,6 +50,15 @@ class AuthViewModel(
 
     private var attemptedSilent = false
 
+    fun enterGuestMode() {
+        // Strictly offline & ephemeral: zero Firebase/Firestore/network calls
+        _uiState.value = AuthUiState.Guest
+    }
+
+    fun exitGuestToLogin() {
+        _uiState.value = AuthUiState.SignedOut
+    }
+
     fun attemptAutoSignIn(context: Context) {
         val current = auth.currentUser
         if (current != null) {
@@ -57,7 +67,9 @@ class AuthViewModel(
             return
         }
         if (attemptedSilent) {
-            _uiState.value = AuthUiState.SignedOut
+            if (_uiState.value !is AuthUiState.Guest) {
+                _uiState.value = AuthUiState.SignedOut
+            }
             return
         }
         attemptedSilent = true
@@ -85,15 +97,17 @@ class AuthViewModel(
                         return@launch
                     }
                 }
-                _uiState.value = AuthUiState.SignedOut
+                if (_uiState.value !is AuthUiState.Guest) {
+                    _uiState.value = AuthUiState.SignedOut
+                }
             } catch (_: GetCredentialCancellationException) {
-                _uiState.value = AuthUiState.SignedOut
+                if (_uiState.value !is AuthUiState.Guest) _uiState.value = AuthUiState.SignedOut
             } catch (_: NoCredentialException) {
-                _uiState.value = AuthUiState.SignedOut
+                if (_uiState.value !is AuthUiState.Guest) _uiState.value = AuthUiState.SignedOut
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.w("AuthViewModel", "Silent sign-in skipped: ${e.message}")
-                _uiState.value = AuthUiState.SignedOut
+                if (_uiState.value !is AuthUiState.Guest) _uiState.value = AuthUiState.SignedOut
             }
         }
     }

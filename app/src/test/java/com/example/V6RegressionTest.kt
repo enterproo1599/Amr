@@ -1,0 +1,266 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.SampleGuestData
+import com.example.data.prefs.AppPreferences
+import com.example.data.prefs.SettingsRepository
+import com.example.data.remote.FsUserProfile
+import com.example.domain.AppLanguage
+import com.example.domain.AppThemeMode
+import com.example.domain.ChecklistSeverity
+import com.example.domain.IngestionParsers
+import com.example.domain.LatLon
+import com.example.domain.ProjectCompletenessEngine
+import com.example.domain.RoadAxis
+import com.example.domain.RoadPart
+import com.example.domain.RoadProgressSummary
+import com.example.domain.RolePermissions
+import com.example.domain.StationSheetRow
+import com.example.domain.UserRole
+import com.example.domain.WirRecord
+import com.example.domain.WirStatus
+import com.example.ui.AuthUiState
+import com.example.ui.components.AuthGateScreen
+import com.example.ui.screens.GuestShell
+import com.example.ui.theme.AlRifAlMasryTheme
+import com.example.ui.theme.ContrastMath
+import com.example.ui.theme.DayBackground
+import com.example.ui.theme.DayOnSurface
+import com.example.ui.theme.DayPrimary
+import com.example.ui.theme.DaySurface
+import com.example.ui.theme.NightBackground
+import com.example.ui.theme.NightOnSurface
+import com.example.ui.theme.NightPrimary
+import com.example.ui.theme.SunBackground
+import com.example.ui.theme.SunOnSurface
+import com.example.ui.theme.SunPrimary
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class V6RegressionTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
+
+    @Test
+    fun `theme palettes satisfy WCAG AA and Sunlight AAA contrast ratios`() {
+        assertTrue(ContrastMath.contrastRatio(NightOnSurface, NightBackground) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(NightPrimary, NightBackground) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(DayOnSurface, DayBackground) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(DayPrimary, DaySurface) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(SunOnSurface, SunBackground) >= 7.0)
+        assertTrue(ContrastMath.contrastRatio(SunPrimary, SunBackground) >= 7.0)
+    }
+
+    @Test
+    fun `crash guard redacts PII and breaks startup crash loops`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        CrashGuard.clearCrashState(context)
+
+        val ex = IllegalStateException("Auth failed for amerhussine9@gmail.com phone 01032258579 token Bearer secret12345")
+        CrashGuard.persistSanitizedCrash(context, "main", ex, nowMs = 1_000_000L)
+        CrashGuard.persistSanitizedCrash(context, "main", ex, nowMs = 1_005_000L)
+
+        val report = CrashGuard.readPendingCrash(context)
+        assertNotNull(report)
+        assertTrue(report!!.isBootLoop)
+        assertEquals(2, report.crashCount)
+        assertFalse(report.summary.contains("amerhussine9"))
+        assertFalse(report.summary.contains("01032258579"))
+        assertFalse(report.summary.contains("secret12345"))
+
+        CrashGuard.clearCrashState(context)
+        assertNull(CrashGuard.readPendingCrash(context))
+    }
+
+    @Test
+    fun `guest sample data is strictly isolated from real contractors and WIR records`() {
+        val forbidden = listOf("الخليج", "الأندلس", "الفرماوي", "فادماك", "الفتح", "سيفن ستار", "العلا", "جمعة بدر")
+        val blob = buildString {
+            SampleGuestData.summaryMetrics.forEach {
+                append(it.titleAr).append(' ').append(it.scopeAr).append(' ').append(it.sampleNoteAr).append(' ')
+            }
+            SampleGuestData.sampleMapShapes.forEach {
+                append(it.code).append(' ').append(it.categoryAr).append(' ')
+            }
+        }
+        forbidden.forEach { company ->
+            assertFalse("Guest sample leaked company name $company", blob.contains(company))
+        }
+    }
+
+    @Test
+    fun `guest shell renders read only banner and sign in CTA without network or firestore`() {
+        composeTestRule.setContent {
+            AlRifAlMasryTheme(themeMode = AppThemeMode.SUNLIGHT, language = AppLanguage.AR, fontScale = 2.0f) {
+                GuestShell(
+                    preferences = AppPreferences(themeMode = AppThemeMode.SUNLIGHT, fontScale = 2.0f),
+                    onRequestSignIn = {},
+                    onSetTheme = {},
+                    onSetLanguage = {},
+                    onSetReduceMotion = {},
+                    onSetFontScale = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("guest_mode_banner").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("guest_sign_in_banner_btn").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("guest_sample_summary_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("guest_overview_list").performScrollToNode(hasTestTag("credit_footer_card"))
+        composeTestRule.onNodeWithTag("credit_footer_card").assertIsDisplayed()
+    }
+
+    @Test
+    fun `auth gate displays theme language toggles, guest entry, and works at 200 percent font scale`() {
+        composeTestRule.setContent {
+            AlRifAlMasryTheme(themeMode = AppThemeMode.NIGHT, language = AppLanguage.AR, fontScale = 2.0f) {
+                AuthGateScreen(
+                    authState = AuthUiState.SignedOut,
+                    language = AppLanguage.AR,
+                    themeMode = AppThemeMode.NIGHT,
+                    onSignInClick = {},
+                    onGuestEntryClick = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("login_lang_toggle").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_theme_toggle").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("google_signin_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("guest_entry_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("credit_footer_card").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `user pin lock hash verifies only matching salted PIN`() {
+        val salt = "test_salt_1234"
+        val hash = SettingsRepository.hashPin("7391", salt)
+        assertTrue(SettingsRepository.verifyPin("7391", salt, hash))
+        assertFalse(SettingsRepository.verifyPin("0000", salt, hash))
+        assertFalse(SettingsRepository.verifyPin("1234", salt, hash))
+    }
+
+    @Test
+    fun `delivery dedupe id and KMZ round-trip preserve accuracy without duplicates`() {
+        val id1 = IngestionParsers.computeDeliveryDedupeId("الخليج", "SR2", "g1", 40.0, 160.0, "2026-12-06")
+        val id2 = IngestionParsers.computeDeliveryDedupeId("الخليج", "sr2", "G1", 40.0, 160.0, "2026-12-06")
+        assertEquals(id1, id2)
+
+        val road = RoadAxis(
+            code = "SR9",
+            lengthM = 200.0,
+            startM = 0.0,
+            endM = 200.0,
+            parts = listOf(
+                RoadPart(
+                    0.0,
+                    200.0,
+                    listOf(
+                        LatLon(29.9000, 28.2200, 0.0),
+                        LatLon(29.9020, 28.2200, 200.0),
+                    ),
+                ),
+            ),
+        )
+        val kmz = IngestionParsers.exportRoadsToKmzBytes(
+            listOf(road),
+            mapOf(
+                "SR9" to RoadProgressSummary(
+                    roadCode = "SR9",
+                    designLengthM = 200.0,
+                    formCoveredM = 100.0,
+                    formPct = 50.0,
+                    g1CoveredM = 40.0,
+                    g1Pct = 20.0,
+                    g2CoveredM = 0.0,
+                    g2Pct = 0.0,
+                    formIntervals = emptyList(),
+                    formRemaining = emptyList(),
+                    g1Intervals = emptyList(),
+                    g1Remaining = emptyList(),
+                    g2Intervals = emptyList(),
+                    g2Remaining = emptyList(),
+                ),
+            ),
+        )
+        val parsedBack = IngestionParsers.parseKmzBytes(kmz)
+        assertEquals(1, parsedBack.size)
+        assertEquals("SR9", parsedBack.first().code)
+        assertTrue(parsedBack.first().lengthM > 150.0)
+    }
+
+    @Test
+    fun `rbac isolates contractor records and completeness engine flags missing surveys`() {
+        val contractorProfile = FsUserProfile(
+            userId = "u1",
+            role = UserRole.CONTRACTOR.code,
+            companyId = "الخليج",
+            active = true,
+        )
+        val role = RolePermissions.effectiveRole(contractorProfile, isVerifiedCreatorEmail = false)
+        assertEquals(UserRole.CONTRACTOR, role)
+        assertTrue(RolePermissions.canCreateOrSubmitWir(role))
+        assertFalse(RolePermissions.canDecideWir(role))
+
+        val wirs = listOf(
+            WirRecord(
+                id = "w1",
+                userId = "u1",
+                memberUids = listOf("u1"),
+                reqNo = "WIR-1",
+                projectId = "P1_154KM",
+                companyId = "الخليج",
+                roadCode = "MR1",
+                fromStationM = 0.0,
+                toStationM = 200.0,
+                status = WirStatus.SUBMITTED,
+            ),
+            WirRecord(
+                id = "w2",
+                userId = "u2",
+                memberUids = listOf("u2"),
+                reqNo = "WIR-2",
+                projectId = "P1_154KM",
+                companyId = "الأندلس",
+                roadCode = "MR2",
+                fromStationM = 0.0,
+                toStationM = 200.0,
+                status = WirStatus.SUBMITTED,
+            ),
+        )
+        val filtered = RolePermissions.filterWirsForRole(wirs, role, contractorProfile.companyId)
+        assertEquals(1, filtered.size)
+        assertEquals("w1", filtered.first().id)
+
+        val checklist = ProjectCompletenessEngine.evaluate(
+            activeProjectId = "P1_154KM",
+            roads = emptyList(),
+            stationRows = listOf(
+                StationSheetRow("s1", "MR1", 0.0, 0.0, 0.0, 10.0, 10.05, 50.0, false),
+            ),
+            labTests = emptyList(),
+            soilTests = emptyList(),
+            wirs = filtered,
+            outboxCount = 1,
+        )
+        assertTrue(checklist.any { it.id == "station_levels" && it.severity == ChecklistSeverity.WARNING })
+        assertTrue(checklist.any { it.id == "lab_proctor" && it.severity == ChecklistSeverity.WARNING })
+        assertTrue(checklist.any { it.id == "sync_outbox" && it.severity == ChecklistSeverity.WARNING })
+    }
+}
