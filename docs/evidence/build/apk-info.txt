@@ -1,0 +1,19 @@
+Android Debug APK Verification Info (الريف المصرى / Al-Rif Al-Masry)
+Build Command: gradle :app:assembleDebug (BUILD SUCCESSFUL)
+Source APK: app/build/outputs/apk/debug/app-debug.apk
+Application ID: com.aistudio.alrifalmasry.krmxvp
+SDK Compatibility: minSdk = 24, targetSdk = 36, compileSdk = 36.1
+Native ABIs: arm64-v8a, armeabi-v7a, x86, x86_64
+
+Verified Copies:
+1. Path: app/app-debug.apk
+   Size: 31966022 bytes
+   SHA-256: 4f31ac80f7bf511c090b0ee9d8716bdf3f6071f8d774a05f68cbb1a64b82360a
+
+2. Path: docs/evidence/build/app-debug.apk
+   Size: 31966022 bytes
+   SHA-256: 4f31ac80f7bf511c090b0ee9d8716bdf3f6071f8d774a05f68cbb1a64b82360a
+
+Note: Cloud IDE file trees may filter large binary files (>20-25 MB).
+GitHub Actions (.github/workflows/build-apk.yml) is configured to build,
+verify, upload as artifact, and publish to GitHub Releases on push to main/tags.
