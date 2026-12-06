@@ -19,11 +19,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
+
+      - name: Set up Android SDK & install API 36.1
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            build-tools;36.0.0
+            platforms;android-36
+            platforms;android-36.1
+
+      - name: Restore debug signing keystore from base64
+        run: |
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          ls -lh debug.keystore
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -34,14 +50,14 @@ jobs:
       - name: Check AndroidManifest explicit android:exported declarations
         run: bash scripts/verify_manifest_exported.sh
 
-      - name: Run JVM & Robolectric unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Run unit tests and build Universal Debug APK
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Build Universal Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
-
-      - name: Verify APK signing & generate SHA-256
+      - name: Verify APK outputs & generate SHA-256
         run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/app-debug.apk
+          test -s app-debug.apk
           ls -lh app/build/outputs/apk/debug/app-debug.apk app/app-debug.apk app-debug.apk
           sha256sum app/app-debug.apk > app-debug.apk.sha256
           cat app-debug.apk.sha256
@@ -63,6 +79,7 @@ jobs:
           name: "الريف المصرى — Latest Debug APK"
           prerelease: true
           make_latest: "false"
+          fail_on_unmatched_files: true
           body: |
             Automated debug APK build for **الريف المصرى (Al-Rif Al-Masry)**.
             - Supports Android 7.0+ (`minSdk = 24`) across `arm64-v8a`, `armeabi-v7a`, `x86`, and `x86_64`.
@@ -78,6 +95,7 @@ jobs:
         with:
           name: "الريف المصرى ${{ github.ref_name }}"
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             app/app-debug.apk
             app-debug.apk.sha256
