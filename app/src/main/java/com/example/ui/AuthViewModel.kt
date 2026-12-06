@@ -11,7 +11,6 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.R
 import com.example.data.remote.FirestoreRepository
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -50,6 +49,15 @@ class AuthViewModel(
 
     private var attemptedSilent = false
 
+    private fun resolveWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName,
+        )
+        return if (resId != 0) context.getString(resId).takeIf { it.isNotBlank() } else null
+    }
+
     fun enterGuestMode() {
         // Strictly offline & ephemeral: zero Firebase/Firestore/network calls
         _uiState.value = AuthUiState.Guest
@@ -73,12 +81,19 @@ class AuthViewModel(
             return
         }
         attemptedSilent = true
+        val webClientId = resolveWebClientId(context)
+        if (webClientId == null) {
+            if (_uiState.value !is AuthUiState.Guest) {
+                _uiState.value = AuthUiState.SignedOut
+            }
+            return
+        }
         viewModelScope.launch {
             try {
                 val cm = CredentialManager.create(context)
                 val option = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(true)
-                    .setServerClientId(context.getString(R.string.default_web_client_id))
+                    .setServerClientId(webClientId)
                     .setAutoSelectEnabled(true)
                     .build()
                 val req = GetCredentialRequest.Builder().addCredentialOption(option).build()
@@ -113,13 +128,19 @@ class AuthViewModel(
     }
 
     fun signInWithGoogle(context: Context) {
+        val webClientId = resolveWebClientId(context)
+        if (webClientId == null) {
+            _uiState.value = AuthUiState.Error(
+                "إعدادات تسجيل الدخول بجوجل (google-services.json) غير مضبوطة في هذه النسخة.",
+                "Google Sign-In configuration (google-services.json) is missing in this build.",
+            )
+            return
+        }
         viewModelScope.launch {
             _uiState.value = AuthUiState.SigningIn
             try {
                 val cm = CredentialManager.create(context)
-                val option = GetSignInWithGoogleOption.Builder(
-                    context.getString(R.string.default_web_client_id),
-                ).build()
+                val option = GetSignInWithGoogleOption.Builder(webClientId).build()
                 val req = GetCredentialRequest.Builder().addCredentialOption(option).build()
                 val res = cm.getCredential(context, req)
                 val cred = res.credential

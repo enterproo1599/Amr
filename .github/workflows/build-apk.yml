@@ -25,21 +25,44 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK & install API 36.1
-        uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            build-tools;36.0.0
-            platforms;android-36
-            platforms;android-36.1
+      - name: Set up Android SDK cmdline-tools
+        uses: android-actions/setup-android@v4
 
-      - name: Restore debug signing keystore from base64
+      - name: Accept SDK licenses & install Android API 36 / 36.1
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDK_MGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDK_MGR" ]; then
+            SDK_MGR="$(command -v sdkmanager)"
+          fi
+          yes | "$SDK_MGR" --licenses >/dev/null || true
+          "$SDK_MGR" --install "platform-tools" "build-tools;36.0.0" "platforms;android-36"
+          "$SDK_MGR" --install "platforms;android-36.1" || \
+            "$SDK_MGR" --channel=1 --install "platforms;android-36.1" || \
+            "$SDK_MGR" --channel=3 --install "platforms;android-36.1"
+
+      - name: Restore or generate debug signing keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v -keystore debug.keystore \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
           ls -lh debug.keystore
+
+      - name: Restore google-services.json from CI secret if available
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from repository secret."
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4

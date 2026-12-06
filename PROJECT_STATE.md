@@ -1,19 +1,20 @@
 # PROJECT_STATE — الريف المصرى (Al-Rif Al-Masry)
 
-## Status: v6 P0 + S0–S8 COMPLETE & LOCALLY VERIFIED
+## Status: LOCAL BUILD & TESTS VERIFIED; GITHUB CI FIXES READY TO PUSH
 
-### Identity & Firebase
-- **App Name:** `الريف المصرى` (Supervision: `مكتب أ.د/ حسن مهدي للاستشارات الهندسية` | Creator: `م/ عمرو حسين عيسى`)
-- **Project ID:** `gen-lang-client-0453109611`
-- **Firestore Database ID:** `ai-studio-android-af2361f9-a9ee-4a86-99af-ca56201b264c`
-- **Package Name:** `com.aistudio.alrifalmasry.krmxvp` (`namespace = com.example`, `minSdk = 24`, `targetSdk = 36`)
-- **App Check:** `configureAppCheck(this, intent)` first inside `MainActivity.onCreate()`.
+### Remote Repository Inspection (`https://github.com/enterproo1599/Amr`)
+- Inspected remote `main` (`0a8fcdc`) and GitHub Actions runs #1–#5 (`47682474383` .. `47689052722`):
+  1. **Runs #4–#5 failed at Step 4 (`Set up Android SDK & install API 36.1`)**: `android-actions/setup-android@v3` with multiline `packages: |` failed before Gradle started.
+  2. **Runs #1–#3 failed at Step 7 (`Run JVM & Robolectric unit tests`)**: missing `platforms;android-36.1` SDK setup & licenses on `ubuntu-latest`.
+  3. **Missing CI-excluded files in remote repo**: `debug.keystore` / `debug.keystore.base64` and `app/google-services.json` are excluded from the pushed repo contents, which would break `:app:validateSigningDebug` and `R.string.default_web_client_id` resolution on CI.
 
-### Latest Verification Results (`VERIFIED`)
-- **Manifest Guard (`scripts/verify_manifest_exported.sh`):** PASS (`android:exported` explicit, `allowBackup=false`, `usesCleartextTraffic=false`).
-- **Static Auth & Firestore Audit:** `CLEAN_ZERO_MATCHES` (zero `signInAnonymously`, zero `signInWithEmailAndPassword`, zero parameterless Firestore).
-- **Secret Scan:** `SECRET_SCAN_CLEAN`.
-- **File Modularity:** All `.kt` files `<= 600` lines (max `579` lines in `MainViewModel.kt`).
-- **Tests (`gradle :app:testDebugUnitTest`):** **BUILD SUCCESSFUL** — 16/16 passing (`ExampleUnitTest`, `EngineeringEnginesTest`, `ExampleRobolectricTest`, `V6RegressionTest`).
-- **APK (`gradle :app:assembleDebug` + `aapt2` + `apksigner`):** `/app-debug.apk` (31MB, SHA-256 `4f31ac80...`, `minSdk=24`, all 4 ABIs, v2 verified).
-- **CI Workflow:** `.github/workflows/build-apk.yml` ready; `.gitignore` ignores `.env`, keystores, build caches, and `*.apk`.
+### Fixes Applied Locally (`VERIFIED` via Gradle + `compile_applet`)
+- Updated `.github/workflows/build-apk.yml`:
+  - Uses `android-actions/setup-android@v4` + explicit `sdkmanager` license acceptance and `--install` with `--channel=1` / `--channel=3` fallbacks for `platforms;android-36.1`.
+  - Restores `debug.keystore` from `debug.keystore.base64` or generates a standard Android debug keystore via JDK 21 `keytool` when absent.
+  - Restores `app/google-services.json` from optional GitHub Secret `GOOGLE_SERVICES_JSON` if configured.
+- Updated `AuthViewModel.kt` to resolve `default_web_client_id` via `resources.getIdentifier(...)` so CI compilation and unit tests pass even when `app/google-services.json` is omitted from Git.
+
+### External Blocker Preventing Automated `git push` From Container
+- **No `.git` repository or GitHub write credentials exist in this container** (`fatal: not a git repository`, no `gh`, SSH keys, or PAT).
+- **Next action required by user:** Push changes to `https://github.com/enterproo1599/Amr` (`main`) via AI Studio **Settings -> Push to GitHub** (or local `git push`), and optionally add repository secret `GOOGLE_SERVICES_JSON` for full Firebase/Google Sign-In inside CI-built APKs.
