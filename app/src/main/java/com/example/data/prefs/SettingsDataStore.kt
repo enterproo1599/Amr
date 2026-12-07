@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,7 +15,6 @@ import com.example.domain.AppThemeMode
 import com.example.domain.DigitDisplayMode
 import com.example.domain.ProjectConstants
 import com.example.domain.UxMode
-import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -26,24 +26,29 @@ import java.util.Base64
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "al_rif_settings")
 
 data class AppPreferences(
-    val themeMode: AppThemeMode = AppThemeMode.DAY,
+    val themeMode: AppThemeMode = AppThemeMode.NIGHT,
     val uxMode: UxMode = UxMode.EASY,
     val language: AppLanguage = AppLanguage.AR,
     val digitMode: DigitDisplayMode = DigitDisplayMode.WESTERN,
     val splashEnabled: Boolean = true,
-    val splashDurationSec: Float = 1.6f,
+    val splashDurationSec: Float = 2.8f,
     val reduceMotion: Boolean = false,
     val fontScale: Float = 1.0f,
     val onboardingCompleted: Boolean = false,
     val appTitleOverride: String = "",
+    val customLogoUri: String = "",
+    val telegramGroupUrl: String = "",
+    val hiddenTabsCsv: String = "",
     val pinLockHash: String = "",
     val pinLockSalt: String = "",
-    val aiCopilotEnabled: Boolean = false, // Feature-flagged OFF by default per spec
+    val aiCopilotEnabled: Boolean = false,
     val enforceLayerPrerequisite: Boolean = true,
     val activeProjectId: String = "P1_154KM",
     val constants: ProjectConstants = ProjectConstants(),
 ) {
     val isPinLockEnabled: Boolean get() = pinLockHash.isNotBlank() && pinLockSalt.isNotBlank()
+    val hiddenTabsSet: Set<String>
+        get() = hiddenTabsCsv.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
 }
 
 class SettingsRepository(private val context: Context) {
@@ -59,6 +64,9 @@ class SettingsRepository(private val context: Context) {
         val FONT_SCALE = floatPreferencesKey("font_scale")
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
         val APP_TITLE_OVERRIDE = stringPreferencesKey("app_title_override")
+        val CUSTOM_LOGO_URI = stringPreferencesKey("custom_logo_uri")
+        val TELEGRAM_GROUP_URL = stringPreferencesKey("telegram_group_url")
+        val HIDDEN_TABS_CSV = stringPreferencesKey("hidden_tabs_csv")
         val PIN_HASH = stringPreferencesKey("pin_lock_hash")
         val PIN_SALT = stringPreferencesKey("pin_lock_salt")
         val AI_COPILOT = booleanPreferencesKey("ai_copilot_enabled")
@@ -85,11 +93,14 @@ class SettingsRepository(private val context: Context) {
                 language = AppLanguage.fromCode(p[Keys.LANGUAGE]),
                 digitMode = DigitDisplayMode.fromCode(p[Keys.DIGIT_MODE]),
                 splashEnabled = p[Keys.SPLASH_ENABLED] ?: true,
-                splashDurationSec = (p[Keys.SPLASH_DURATION] ?: 1.6f).coerceIn(0.5f, 5.0f),
+                splashDurationSec = (p[Keys.SPLASH_DURATION] ?: 2.8f).coerceIn(0.8f, 6.0f),
                 reduceMotion = p[Keys.REDUCE_MOTION] ?: false,
                 fontScale = (p[Keys.FONT_SCALE] ?: 1.0f).coerceIn(1.0f, 2.0f),
                 onboardingCompleted = p[Keys.ONBOARDING_DONE] ?: false,
                 appTitleOverride = p[Keys.APP_TITLE_OVERRIDE].orEmpty(),
+                customLogoUri = p[Keys.CUSTOM_LOGO_URI].orEmpty(),
+                telegramGroupUrl = p[Keys.TELEGRAM_GROUP_URL].orEmpty(),
+                hiddenTabsCsv = p[Keys.HIDDEN_TABS_CSV].orEmpty(),
                 pinLockHash = p[Keys.PIN_HASH].orEmpty(),
                 pinLockSalt = p[Keys.PIN_SALT].orEmpty(),
                 aiCopilotEnabled = p[Keys.AI_COPILOT] ?: false,
@@ -111,13 +122,16 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSplashConfig(enabled: Boolean, durationSec: Float) = safeEdit {
         it[Keys.SPLASH_ENABLED] = enabled
-        it[Keys.SPLASH_DURATION] = durationSec.coerceIn(0.5f, 5.0f)
+        it[Keys.SPLASH_DURATION] = durationSec.coerceIn(0.8f, 6.0f)
     }
 
     suspend fun setReduceMotion(enabled: Boolean) = safeEdit { it[Keys.REDUCE_MOTION] = enabled }
     suspend fun setFontScale(scale: Float) = safeEdit { it[Keys.FONT_SCALE] = scale.coerceIn(1.0f, 2.0f) }
     suspend fun setOnboardingCompleted(done: Boolean) = safeEdit { it[Keys.ONBOARDING_DONE] = done }
     suspend fun setAppTitleOverride(title: String) = safeEdit { it[Keys.APP_TITLE_OVERRIDE] = title.take(30) }
+    suspend fun setCustomLogoUri(uri: String) = safeEdit { it[Keys.CUSTOM_LOGO_URI] = uri.take(512) }
+    suspend fun setTelegramGroupUrl(url: String) = safeEdit { it[Keys.TELEGRAM_GROUP_URL] = url.trim().take(256) }
+    suspend fun setHiddenTabsCsv(csv: String) = safeEdit { it[Keys.HIDDEN_TABS_CSV] = csv.take(128) }
 
     suspend fun setUserPin(pin: String) {
         if (pin.length < 4) return

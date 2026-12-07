@@ -102,7 +102,7 @@ enum class AppThemeMode(val code: String, val arName: String, val enName: String
 
     companion object {
         fun fromCode(code: String?): AppThemeMode =
-            entries.firstOrNull { it.code == code } ?: DAY
+            entries.firstOrNull { it.code == code } ?: NIGHT
     }
 }
 
@@ -238,6 +238,7 @@ data class WirRecord(
     val version: Int = 1,
     val updatedAtMillis: Long = System.currentTimeMillis(),
     val syncStatus: String = "SYNCED",
+    val photoUris: List<String> = emptyList(),
 )
 
 data class SandConeCalibration(
@@ -383,6 +384,25 @@ data class ProjectConstants(
     val defaultLayerDepthM: Double = 0.25,
     val defaultRoadWidthM: Double = 10.0,
 )
+
+data class TeamChatMessage(
+    val id: String,
+    val userId: String,
+    val senderName: String,
+    val senderRole: String,
+    val body: String,
+    val roadCode: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class WorkWeekBar(
+    val weekStartIso: String,
+    val formM: Double,
+    val g1M: Double,
+    val g2M: Double,
+) {
+    val totalM: Double get() = formM + g1M + g2M
+}
 
 object AppCredits {
     const val CLIENT_NAME_AR = "شركة تنمية الريف المصري الجديد"

@@ -53,9 +53,6 @@ import com.example.domain.ParsedLineItem
 import com.example.domain.ParsedMessageBatch
 import com.example.domain.StationUtils
 import com.example.ui.theme.LocalAlRifVisualConfig
-import com.example.ui.theme.StatusApproved
-import com.example.ui.theme.StatusPartial
-import com.example.ui.theme.StatusRejected
 
 @Composable
 fun IngestionTab(
@@ -74,6 +71,7 @@ fun IngestionTab(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
 
     val sampleText = remember {
         "شركة الخليج\nSR2 من 0+040 الى 0+160 يمين الطبقة الاولى دمك\nطريق MR3 كم 1+200 : 1+480 فرمة"
@@ -171,10 +169,10 @@ fun IngestionTab(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("نتائج التحليل: ${parsedBatch.parsed.size} سطر جاهز • ${parsedBatch.needsReview.size} يحتاج مراجعة", fontWeight = FontWeight.Bold)
                         parsedBatch.parsed.forEach { item ->
-                            Text("✓ ${item.company} | ${item.roadCode} | ${item.layerCode.arName} (${item.side.arName}) | ${StationUtils.formatStationRange(item.fromM, item.toM)}", color = StatusApproved)
+                            Text("✓ ${item.company} | ${item.roadCode} | ${item.layerCode.arName} (${item.side.arName}) | ${StationUtils.formatStationRange(item.fromM, item.toM)}", color = semantic.approvedFg)
                         }
                         parsedBatch.needsReview.forEach { nr ->
-                            Text("⚠ ${nr.rawLine} (${nr.reasonAr})", color = StatusRejected)
+                            Text("⚠ ${nr.rawLine} (${nr.reasonAr})", color = semantic.rejectedFg)
                         }
                         if (canImport && parsedBatch.parsed.isNotEmpty()) {
                             Button(
@@ -204,7 +202,7 @@ fun IngestionTab(
                         }
                     }
                     if (fileStatusNote != null) {
-                        Text(fileStatusNote!!, color = StatusApproved, style = MaterialTheme.typography.labelLarge)
+                        Text(fileStatusNote!!, color = semantic.approvedFg, style = MaterialTheme.typography.labelLarge)
                     }
                     OutlinedTextField(
                         value = dxfDraft,
@@ -235,6 +233,7 @@ fun VoiceProposalsTab(
 ) {
     val context = LocalContext.current
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
     var transcriptDraft by remember { mutableStateOf("") }
     var micNotice by remember { mutableStateOf<String?>(null) }
 
@@ -269,7 +268,7 @@ fun VoiceProposalsTab(
                         modifier = Modifier.fillMaxWidth().testTag("voice_proposal_input"),
                     )
                     if (micNotice != null) {
-                        Text(micNotice!!, color = StatusPartial, style = MaterialTheme.typography.labelSmall)
+                        Text(micNotice!!, color = semantic.partialFg, style = MaterialTheme.typography.labelSmall)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
@@ -316,15 +315,16 @@ fun VoiceProposalsTab(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("${prop.authorName} • ${prop.targetRoadCode}", fontWeight = FontWeight.Bold)
+                        val (pillBg, pillFg) = when (prop.status) {
+                            "APPROVED" -> semantic.approvedBg to semantic.approvedFg
+                            "REJECTED" -> semantic.rejectedBg to semantic.rejectedFg
+                            else -> semantic.partialBg to semantic.partialFg
+                        }
                         Surface(
-                            color = when (prop.status) {
-                                "APPROVED" -> StatusApproved
-                                "REJECTED" -> StatusRejected
-                                else -> StatusPartial
-                            },
+                            color = pillBg,
                             shape = MaterialTheme.shapes.small,
                         ) {
-                            Text(prop.status, color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            Text(prop.status, color = pillFg, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                         }
                     }
                     Text(prop.structuredSummary, style = MaterialTheme.typography.bodyMedium)

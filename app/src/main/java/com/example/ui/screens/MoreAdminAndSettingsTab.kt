@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
@@ -39,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,9 +58,12 @@ import com.example.domain.AppThemeMode
 import com.example.domain.DigitDisplayMode
 import com.example.domain.UserRole
 import com.example.domain.UxMode
+import com.example.ui.components.AlRifLogoMark
 import com.example.ui.components.CreditFooterCard
 import com.example.ui.components.StyleguideDialog
 import com.example.ui.theme.LocalAlRifVisualConfig
+import java.io.File
+import java.io.FileOutputStream
 
 @Composable
 fun SettingsAndAdminTab(
@@ -74,14 +83,32 @@ fun SettingsAndAdminTab(
     onClearUserPin: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onSetAppTitleOverride: (String) -> Unit,
+    onSetCustomLogoUri: (String) -> Unit = {},
+    onSetTelegramGroupUrl: (String) -> Unit = {},
+    onSetHiddenTabsCsv: (String) -> Unit = {},
     onSetAiEnabled: (Boolean) -> Unit,
     onAdminUpdateUser: (String, UserRole, Affiliation, String, String, Boolean) -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val context = LocalContext.current
     val visualConfig = LocalAlRifVisualConfig.current
     var showStyleguide by remember { mutableStateOf(false) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var titleDraft by remember(preferences.appTitleOverride) { mutableStateOf(preferences.appTitleOverride) }
+    var telegramDraft by remember(preferences.telegramGroupUrl) { mutableStateOf(preferences.telegramGroupUrl) }
+
+    val logoPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { pickedUri: Uri? ->
+        if (pickedUri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val outFile = File(context.filesDir, "custom_brand_logo.jpg")
+            context.contentResolver.openInputStream(pickedUri)?.use { input ->
+                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+            }
+            onSetCustomLogoUri(Uri.fromFile(outFile).toString())
+        }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -203,6 +230,72 @@ fun SettingsAndAdminTab(
                         ) {
                             Text(if (isAr) "حفظ العنوان المخصص" else "Save Title")
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AlRifLogoMark(customLogoUri = preferences.customLogoUri, size = 48.dp)
+                            OutlinedButton(
+                                onClick = { logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("admin_pick_logo_btn"),
+                            ) {
+                                Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isAr) "تغيير الشعار" else "Change Logo")
+                            }
+                            if (preferences.customLogoUri.isNotBlank()) {
+                                TextButton(onClick = { onSetCustomLogoUri("") }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text(if (isAr) "افتراضي" else "Reset")
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = telegramDraft,
+                            onValueChange = { telegramDraft = it },
+                            label = { Text(if (isAr) "رابط مجموعة تليجرام (اختياري)" else "Telegram Group URL") },
+                            placeholder = { Text("https://t.me/...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedButton(
+                            onClick = { onSetTelegramGroupUrl(telegramDraft) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_telegram_save_btn"),
+                        ) {
+                            Text(if (isAr) "حفظ رابط مجموعة تليجرام" else "Save Telegram URL")
+                        }
+
+                        Text(
+                            text = if (isAr) "إظهار/إخفاء تبويبات الشريط السفلي:" else "Show / Hide Navigation Tabs:",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        val toggleableTabs = listOf(
+                            "map" to (if (isAr) "الخريطة (GIS)" else "Map"),
+                            "roads" to (if (isAr) "المحاور والمحطات" else "Roads"),
+                            "wir" to (if (isAr) "طلبات الفحص (WIR)" else "WIR"),
+                            "lab" to (if (isAr) "الاختبارات والمعمل" else "Lab"),
+                        )
+                        val hiddenSet = preferences.hiddenTabsSet
+                        toggleableTabs.forEach { (routeKey, label) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = !hiddenSet.contains(routeKey),
+                                    onCheckedChange = { visible ->
+                                        val nextHidden = hiddenSet.toMutableSet()
+                                        if (visible) nextHidden.remove(routeKey) else nextHidden.add(routeKey)
+                                        onSetHiddenTabsCsv(nextHidden.joinToString(","))
+                                    },
+                                )
+                            }
+                        }
+
                         allUsers.forEach { u ->
                             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
                                 Row(

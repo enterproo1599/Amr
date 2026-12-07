@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.filled.Engineering
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,15 +35,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,32 +49,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.domain.AppCredits
 import com.example.domain.AppLanguage
 import com.example.domain.AppThemeMode
 import com.example.domain.StationUtils
 import com.example.ui.AuthUiState
+import com.example.ui.theme.CreatorGold
+import com.example.ui.theme.FormOrange
 import com.example.ui.theme.LocalAlRifVisualConfig
-import com.example.ui.theme.NightPrimary
-import com.example.ui.theme.StatusRejected
-import com.example.ui.theme.StatusRejectedBg
+import com.example.ui.theme.SubbaseG2Green
 
 @Composable
 fun AuthGateScreen(
     authState: AuthUiState,
     language: AppLanguage,
-    themeMode: AppThemeMode = AppThemeMode.DAY,
+    themeMode: AppThemeMode = AppThemeMode.NIGHT,
     appTitleOverride: String = "",
+    customLogoUri: String = "",
     onSignInClick: () -> Unit,
     onGuestEntryClick: () -> Unit = {},
     onToggleLanguage: (AppLanguage) -> Unit = {},
@@ -87,9 +76,6 @@ fun AuthGateScreen(
 ) {
     val isAr = language == AppLanguage.AR
     val visualConfig = LocalAlRifVisualConfig.current
-    var emailOrId by remember { mutableStateOf("") }
-    var refPasscode by remember { mutableStateOf("") }
-    var showRefPasscode by remember { mutableStateOf(false) }
     var showForgotDialog by remember { mutableStateOf(false) }
     var showRequestAccountDialog by remember { mutableStateOf(false) }
 
@@ -112,13 +98,12 @@ fun AuthGateScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Top Corner Quick Theme & Language Toggles (before login)
             Row(
                 modifier = Modifier.fillMaxWidth().widthIn(max = 980.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = true,
                         onClick = {
@@ -145,10 +130,9 @@ fun AuthGateScreen(
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(14.dp))
 
             if (isWideTablet) {
-                // Tablet / Landscape (>= 600dp): 2-column RTL split (Identity Showcase on Right, Login Card on Left)
                 Row(
                     modifier = Modifier.fillMaxWidth().widthIn(max = 980.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
@@ -156,18 +140,13 @@ fun AuthGateScreen(
                 ) {
                     LoginBrandShowcaseCard(
                         displayAppTitle = displayAppTitle,
+                        customLogoUri = customLogoUri,
                         isAr = isAr,
                         modifier = Modifier.weight(1f),
                     )
                     LoginFormCard(
                         authState = authState,
                         isAr = isAr,
-                        emailOrId = emailOrId,
-                        onEmailChange = { emailOrId = it },
-                        refPasscode = refPasscode,
-                        onRefPasscodeChange = { refPasscode = it },
-                        showRefPasscode = showRefPasscode,
-                        onTogglePasscodeVisibility = { showRefPasscode = !showRefPasscode },
                         onSignInClick = onSignInClick,
                         onGuestEntryClick = onGuestEntryClick,
                         onForgotClick = { showForgotDialog = true },
@@ -176,60 +155,20 @@ fun AuthGateScreen(
                     )
                 }
             } else {
-                // Phone Portrait: Clean 1-column centered layout
                 Column(
                     modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (!visualConfig.isSunlight) {
-                        Card(
-                            shape = MaterialTheme.shapes.extraLarge,
-                            border = visualConfig.cardBorder(),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Box(modifier = Modifier.fillMaxWidth().height(136.dp)) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_hero_banner_1796559958547),
-                                    contentDescription = AppCredits.CLIENT_NAME_AR,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color(0x440B1220), Color(0xCC0B1220)),
-                                            ),
-                                        )
-                                        .padding(16.dp),
-                                ) {
-                                    Column(modifier = Modifier.align(Alignment.BottomStart)) {
-                                        Text(
-                                            text = displayAppTitle,
-                                            style = MaterialTheme.typography.headlineSmall,
-                                            color = Color.White,
-                                        )
-                                        Text(
-                                            text = if (isAr) AppCredits.CONSULTANT_NAME_AR else AppCredits.CONSULTANT_NAME_EN,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = NightPrimary,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    LoginBrandShowcaseCard(
+                        displayAppTitle = displayAppTitle,
+                        customLogoUri = customLogoUri,
+                        isAr = isAr,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     LoginFormCard(
                         authState = authState,
                         isAr = isAr,
-                        emailOrId = emailOrId,
-                        onEmailChange = { emailOrId = it },
-                        refPasscode = refPasscode,
-                        onRefPasscodeChange = { refPasscode = it },
-                        showRefPasscode = showRefPasscode,
-                        onTogglePasscodeVisibility = { showRefPasscode = !showRefPasscode },
                         onSignInClick = onSignInClick,
                         onGuestEntryClick = onGuestEntryClick,
                         onForgotClick = { showForgotDialog = true },
@@ -249,13 +188,13 @@ fun AuthGateScreen(
     if (showForgotDialog) {
         AlertDialog(
             onDismissRequest = { showForgotDialog = false },
-            title = { Text(if (isAr) "نسيت كلمة المرور / استعادة الوصول" else "Account & Access Recovery") },
+            title = { Text(if (isAr) "استعادة الوصول لحساب جوجل" else "Account & Access Recovery") },
             text = {
                 Text(
                     if (isAr) {
-                        "يعتمد الدخول الرسمي على حساب جوجل المرتبط بهاتفك عبر خدمات الهوية الآمنة. في حال تغيير البريد أو تعليق الحساب، تواصل مع مدير النظام (${AppCredits.CREATOR_AR}: ${StationUtils.bidiIsolate(AppCredits.CREATOR_PHONE)})."
+                        "يعتمد الدخول الرسمي على أي حساب Gmail / Google مفعّل على هاتفك. في حال تغيير البريد أو تعليق الصلاحية، تواصل مع مدير النظام (${AppCredits.CREATOR_AR}: ${StationUtils.bidiIsolate(AppCredits.CREATOR_PHONE)})."
                     } else {
-                        "Official sign-in uses your verified Google Identity account. If you changed accounts or need reactivation, contact Super Admin (${AppCredits.CREATOR_EN}: ${AppCredits.CREATOR_PHONE})."
+                        "Official sign-in uses any verified Google/Gmail account on your device. If you changed accounts or need reactivation, contact Super Admin (${AppCredits.CREATOR_EN}: ${AppCredits.CREATOR_PHONE})."
                     },
                 )
             },
@@ -268,13 +207,13 @@ fun AuthGateScreen(
     if (showRequestAccountDialog) {
         AlertDialog(
             onDismissRequest = { showRequestAccountDialog = false },
-            title = { Text(if (isAr) "طلب حساب مهندس / شركة جديد" else "Request Engineer / Contractor Account") },
+            title = { Text(if (isAr) "تفعيل حساب مهندس / شركة جديد" else "Register Engineer / Contractor Account") },
             text = {
                 Text(
                     if (isAr) {
-                        "اضغط «تسجيل الدخول بحساب جوجل» لاختيار حسابك؛ سيتم تسجيل ملفك تلقائياً بحالة «قيد التفعيل» حتى يفعّل مدير النظام (${AppCredits.CREATOR_AR}) صلاحيتك وشركتك. يمكنك الآن أيضاً التصفح فوراً بوضع الضيف."
+                        "اضغط «تسجيل الدخول بحساب جوجل» واختر بريدك العادي في Gmail؛ سيتم تسجيلك فوراً وتتمكن من عرض المشروع بينما يفعّل مدير النظام (${AppCredits.CREATOR_AR}) دورك وشركتك. يمكنك أيضاً الدخول فوراً بوضع الضيف."
                     } else {
-                        "Tap 'Sign in with Google' with your account. Your profile starts Pending until Admin (${AppCredits.CREATOR_EN}) assigns your role and company. You can also browse immediately in Guest mode."
+                        "Tap 'Sign in with Google' with any Gmail account. You will enter immediately while Admin (${AppCredits.CREATOR_EN}) assigns your engineering role and company. You can also browse right away in Guest mode."
                     },
                 )
             },
@@ -299,43 +238,82 @@ fun AuthGateScreen(
 @Composable
 private fun LoginBrandShowcaseCard(
     displayAppTitle: String,
+    customLogoUri: String,
     isAr: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalAlRifVisualConfig.current
+    val gradientColors = if (visualConfig.isSunlight) {
+        listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surfaceVariant)
+    } else {
+        listOf(Color(0xFF131D33), Color(0xFF0E172A))
+    }
     Card(
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = visualConfig.cardBorder(),
         modifier = modifier,
     ) {
-        Column {
-            if (!visualConfig.isSunlight) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_hero_banner_1796559958547),
-                    contentDescription = AppCredits.CLIENT_NAME_AR,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().height(210.dp),
-                )
-            }
-            Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(displayAppTitle, style = MaterialTheme.typography.displaySmall)
-                Text(
-                    text = if (isAr) AppCredits.CONSULTANT_NAME_AR else AppCredits.CONSULTANT_NAME_EN,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(gradientColors))
+                .padding(18.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    AlRifLogoMark(customLogoUri = customLogoUri, size = 68.dp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = displayAppTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (visualConfig.isSunlight) MaterialTheme.colorScheme.onSurface else Color(0xFFF8FAFC),
+                        )
+                        Text(
+                            text = if (isAr) AppCredits.CONSULTANT_NAME_AR else AppCredits.CONSULTANT_NAME_EN,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (visualConfig.isSunlight) MaterialTheme.colorScheme.primary else CreatorGold,
+                        )
+                    }
+                }
                 Text(
                     text = if (isAr) {
-                        "منظومة متابعة التنفيذ، طلبات فحص الأعمال (WIR)، اختبارات الدمك الحقلية، والخرائط الهندسية لمحاور مشروع غرب غرب المنيا."
+                        "منظومة متابعة تنفيذ مدقات غرب غرب المنيا، طلبات فحص الأعمال (WIR)، اختبارات الدمك الحقلية، والخرائط الهندسية."
                     } else {
-                        "Field QC platform for West-West Minya road axes, WIR approvals, sand-cone testing, and GIS progress."
+                        "Field QC platform for West-West Minya road corridors, WIR approvals, compaction testing, and GIS progress."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (visualConfig.isSunlight) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFCBD5E1),
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatusPill(text = if (isAr) "فرمة" else "Forma", color = FormOrange)
+                    StatusPill(text = if (isAr) "زلطية 1" else "G1", color = CreatorGold)
+                    StatusPill(text = if (isAr) "زلطية 2" else "G2", color = SubbaseG2Green)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun StatusPill(text: String, color: Color) {
+    val visualConfig = LocalAlRifVisualConfig.current
+    Surface(
+        color = if (visualConfig.isSunlight) MaterialTheme.colorScheme.surface else Color(0xFF19253F),
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, color.copy(alpha = 0.7f)),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (visualConfig.isSunlight) MaterialTheme.colorScheme.onSurface else color,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -343,12 +321,6 @@ private fun LoginBrandShowcaseCard(
 private fun LoginFormCard(
     authState: AuthUiState,
     isAr: Boolean,
-    emailOrId: String,
-    onEmailChange: (String) -> Unit,
-    refPasscode: String,
-    onRefPasscodeChange: (String) -> Unit,
-    showRefPasscode: Boolean,
-    onTogglePasscodeVisibility: () -> Unit,
     onSignInClick: () -> Unit,
     onGuestEntryClick: () -> Unit,
     onForgotClick: () -> Unit,
@@ -356,6 +328,7 @@ private fun LoginFormCard(
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
     Card(
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -374,52 +347,37 @@ private fun LoginFormCard(
             ) {
                 Icon(Icons.Filled.Engineering, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    text = if (isAr) "تسجيل الدخول للمنظومة" else "Platform Sign In",
+                    text = if (isAr) "الدخول للمنظومة" else "Platform Sign In",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
 
+            Text(
+                text = if (isAr) {
+                    "سجّل الدخول مباشرة باستخدام أي حساب Gmail أو جوجل مفعّل على جهازك، أو تصفح كضيف فوراً بدون إنترنت."
+                } else {
+                    "Sign in directly with any Gmail / Google account on your device, or browse offline immediately as Guest."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             if (authState is AuthUiState.Error) {
                 Surface(
-                    color = StatusRejectedBg,
+                    color = semantic.rejectedBg,
                     shape = MaterialTheme.shapes.medium,
-                    border = BorderStroke(1.dp, StatusRejected),
+                    border = BorderStroke(1.dp, semantic.rejectedFg),
                     modifier = Modifier.fillMaxWidth().testTag("login_error_banner"),
                 ) {
                     Text(
                         text = if (isAr) authState.messageAr else authState.messageEn,
-                        color = StatusRejected,
+                        color = semantic.rejectedFg,
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(12.dp),
                     )
                 }
-            }
-
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                OutlinedTextField(
-                    value = emailOrId,
-                    onValueChange = onEmailChange,
-                    label = { Text(if (isAr) "البريد الهندسي أو رقم التعريف (اختياري)" else "Work Email / ID (Optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("login_email_input"),
-                )
-                OutlinedTextField(
-                    value = refPasscode,
-                    onValueChange = onRefPasscodeChange,
-                    label = { Text(if (isAr) "رمز مرجعي (أو الدخول المباشر بجوجل)" else "Reference Code (Google Sign-In below)") },
-                    singleLine = true,
-                    visualTransformation = if (showRefPasscode) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = onTogglePasscodeVisibility, modifier = Modifier.size(48.dp)) {
-                            Icon(
-                                imageVector = if (showRefPasscode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = if (isAr) "إظهار/إخفاء" else "Toggle visibility",
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("login_password_input"),
-                )
             }
 
             val isLoading = authState is AuthUiState.Checking || authState is AuthUiState.SigningIn
@@ -427,7 +385,10 @@ private fun LoginFormCard(
                 onClick = onSignInClick,
                 enabled = !isLoading,
                 shape = MaterialTheme.shapes.medium,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("google_signin_button"),
             ) {
                 if (isLoading) {
@@ -442,13 +403,13 @@ private fun LoginFormCard(
                     Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isAr) "تسجيل الدخول بحساب جوجل" else "Sign in with Google",
+                        text = if (isAr) "تسجيل الدخول بحساب جوجل (Gmail)" else "Sign in with Google (Gmail)",
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
             }
 
-            // Instant <1s Offline Guest Access CTA
             OutlinedButton(
                 onClick = onGuestEntryClick,
                 border = BorderStroke(if (visualConfig.isSunlight) 2.dp else 1.5.dp, MaterialTheme.colorScheme.secondary),
@@ -475,7 +436,7 @@ private fun LoginFormCard(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "نسيت كلمة المرور؟" else "Forgot access?")
+                    Text(if (isAr) "مشكلة في الدخول؟" else "Help signing in?")
                 }
                 TextButton(
                     onClick = onRequestAccountClick,
@@ -483,7 +444,7 @@ private fun LoginFormCard(
                 ) {
                     Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "طلب حساب جديد" else "Request account")
+                    Text(if (isAr) "تفعيل حساب جديد" else "Activate account")
                 }
             }
         }

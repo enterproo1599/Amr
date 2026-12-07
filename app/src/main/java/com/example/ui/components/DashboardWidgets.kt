@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,9 +37,6 @@ import com.example.domain.ChecklistSeverity
 import com.example.domain.CompletenessCheckItem
 import com.example.domain.StationUtils
 import com.example.ui.theme.LocalAlRifVisualConfig
-import com.example.ui.theme.StatusApproved
-import com.example.ui.theme.StatusPartial
-import com.example.ui.theme.StatusRejected
 
 @Composable
 fun PendingActivationBannerCard(
@@ -61,7 +57,7 @@ fun PendingActivationBannerCard(
             Icon(
                 Icons.Filled.LockClock,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
                 modifier = Modifier.size(30.dp),
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -116,7 +112,7 @@ fun OnboardingChecklistWizardCard(
                     onClick = onDismiss,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("onboarding_skip_btn"),
                 ) {
-                    Text(if (isAr) "إخفاء" else "Dismiss")
+                    Text(if (isAr) "إخفاء" else "Dismiss", color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             }
             Text(
@@ -133,7 +129,7 @@ fun OnboardingChecklistWizardCard(
                     onClick = { onJumpStep("map") },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text(if (isAr) "فتح الخريطة" else "Open Map")
+                    Text(if (isAr) "فتح الخريطة" else "Open Map", color = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
                 Button(
                     onClick = onDismiss,
@@ -154,6 +150,7 @@ fun ProjectCompletenessChecklistCard(
 ) {
     if (items.isEmpty()) return
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = visualConfig.cardBorder(),
@@ -170,19 +167,21 @@ fun ProjectCompletenessChecklistCard(
                     text = if (isAr) "قائمة اكتمال وجودة بيانات المشروع" else "Project Completeness Checklist",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(10.dp)) {
                     Text(
                         text = StationUtils.bidiIsolate("$okCount/${items.size}"),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
                 }
             }
 
             items.forEachIndexed { idx, item ->
-                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -194,9 +193,9 @@ fun ProjectCompletenessChecklistCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val (icon, tint) = when (item.severity) {
-                            ChecklistSeverity.OK -> Icons.Filled.CheckCircle to StatusApproved
-                            ChecklistSeverity.WARNING -> Icons.Filled.Warning to StatusPartial
-                            ChecklistSeverity.MISSING -> Icons.Filled.ErrorOutline to StatusRejected
+                            ChecklistSeverity.OK -> Icons.Filled.CheckCircle to semantic.approvedFg
+                            ChecklistSeverity.WARNING -> Icons.Filled.Warning to semantic.partialFg
+                            ChecklistSeverity.MISSING -> Icons.Filled.ErrorOutline to semantic.rejectedFg
                         }
                         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -204,6 +203,7 @@ fun ProjectCompletenessChecklistCard(
                                 text = if (isAr) item.titleAr else item.titleEn,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = if (isAr) item.detailAr else item.detailEn,

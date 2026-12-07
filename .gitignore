@@ -25,3 +25,4 @@ app/build/
 *.apk
 !app/app-debug.apk
 !app-debug.apk
+!docs/evidence/build/app-debug.apk

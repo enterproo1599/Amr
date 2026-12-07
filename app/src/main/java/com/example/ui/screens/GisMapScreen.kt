@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.EditRoad
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.MyLocation
@@ -104,6 +105,7 @@ fun GisMapScreen(
     onGpsFix: (Double, Double) -> Unit,
     onImportKmlOrKmz: (String, ByteArray) -> Unit = { _, _ -> },
     onImportDxf: (String) -> Unit = {},
+    onUpsertRoad: (RoadAxis) -> Unit = {},
     onOpenCreateWirForRoad: (String, Double, Double) -> Unit,
 ) {
     val context = LocalContext.current
@@ -117,6 +119,7 @@ fun GisMapScreen(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var locationMessage by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var showCadDialog by remember { mutableStateOf(false) }
 
     val fusedClient = remember { LocationServices.getFusedLocationProviderClient(context) }
 
@@ -362,6 +365,12 @@ fun GisMapScreen(
                             ) {
                                 Icon(Icons.Filled.FileUpload, contentDescription = if (isAr) "استيراد KMZ/DXF" else "Import KMZ/DXF")
                             }
+                            IconButton(
+                                onClick = { showCadDialog = true },
+                                modifier = Modifier.size(48.dp).testTag("map_cad_editor_btn"),
+                            ) {
+                                Icon(Icons.Filled.EditRoad, contentDescription = if (isAr) "تعديل مسار CAD" else "Edit CAD Road")
+                            }
                         }
                         IconButton(
                             onClick = { exportKmzLauncher.launch("al_rif_minya_roads.kmz") },
@@ -491,6 +500,18 @@ fun GisMapScreen(
                     }
                 }
             }
+        }
+        if (showCadDialog) {
+            CadRoadEditorDialog(
+                initialRoad = selectedRoad,
+                isAr = isAr,
+                onDismiss = { showCadDialog = false },
+                onSaveRoad = { edited ->
+                    onUpsertRoad(edited)
+                    onSelectRoad(edited.code)
+                    showCadDialog = false
+                },
+            )
         }
     }
 }

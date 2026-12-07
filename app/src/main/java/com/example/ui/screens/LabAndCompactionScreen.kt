@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -51,10 +52,7 @@ import com.example.domain.SandConeInput
 import com.example.domain.SoilTestRecord
 import com.example.domain.StationUtils
 import com.example.domain.WirRecord
-import com.example.ui.theme.StatusApproved
-import com.example.ui.theme.StatusApprovedBg
-import com.example.ui.theme.StatusRejected
-import com.example.ui.theme.StatusRejectedBg
+import com.example.ui.theme.LocalAlRifVisualConfig
 
 @Composable
 fun LabAndCompactionScreen(
@@ -176,6 +174,8 @@ private fun SandConeTab(
             coarseSpecificGravity = coarseGm.toDoubleOrNull() ?: 2.65,
         )
     }
+    val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
     val liveResult = remember(input) { SandConeCalculator.calculate(input) }
 
     LazyColumn(
@@ -183,7 +183,10 @@ private fun SandConeTab(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = visualConfig.cardBorder(),
+            ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (isAr) "حاسبة اختبار مخروط الرمل (Sand Cone)" else "Sand-Cone Calculator", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -236,9 +239,12 @@ private fun SandConeTab(
                         }
                     }
 
-                    // Live Result Card
+                    // Live Result Card with guaranteed high contrast in Day / Night / Sunlight
+                    val resFg = if (liveResult.passed) semantic.approvedFg else semantic.rejectedFg
+                    val resBg = if (liveResult.passed) semantic.approvedBg else semantic.rejectedBg
                     Surface(
-                        color = if (liveResult.passed) StatusApprovedBg else StatusRejectedBg,
+                        color = resBg,
+                        border = BorderStroke(1.dp, resFg.copy(alpha = 0.6f)),
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.fillMaxWidth().testTag("sand_cone_result_box"),
                     ) {
@@ -248,17 +254,18 @@ private fun SandConeTab(
                                     text = "نسبة الدمك: ${StationUtils.bidiIsolate("${liveResult.compactionPct}%")}",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (liveResult.passed) StatusApproved else StatusRejected,
+                                    color = resFg,
                                 )
                                 Text(
                                     text = if (liveResult.passed) "✓ ناجح (PASS)" else "✗ راسب (FAIL)",
                                     fontWeight = FontWeight.Bold,
-                                    color = if (liveResult.passed) StatusApproved else StatusRejected,
+                                    color = resFg,
                                 )
                             }
                             Text(
                                 text = "حجم الحفرة: ${liveResult.holeVolumeCm3} سم³ | الكثافة الجافة: ${liveResult.dryDensityGcm3} جم/سم³ | الرطوبة: ${liveResult.moisturePct}% | MDD فعال: ${liveResult.effectiveMddGcm3}",
                                 style = MaterialTheme.typography.labelSmall,
+                                color = resFg,
                             )
                         }
                     }
@@ -287,7 +294,12 @@ private fun SandConeTab(
         }
 
         items(soilTests, key = { it.id }) { test ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            val tFg = if (test.passed) semantic.approvedFg else semantic.rejectedFg
+            val tBg = if (test.passed) semantic.approvedBg else semantic.rejectedBg
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = visualConfig.cardBorder(),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -302,12 +314,13 @@ private fun SandConeTab(
                         )
                     }
                     Surface(
-                        color = if (test.passed) StatusApprovedBg else StatusRejectedBg,
+                        color = tBg,
+                        border = BorderStroke(1.dp, tFg.copy(alpha = 0.5f)),
                         shape = MaterialTheme.shapes.small,
                     ) {
                         Text(
                             text = StationUtils.bidiIsolate("${test.compactionPct}%"),
-                            color = if (test.passed) StatusApproved else StatusRejected,
+                            color = tFg,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )

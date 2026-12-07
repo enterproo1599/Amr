@@ -67,15 +67,15 @@ import com.example.domain.ParsedMessageBatch
 import com.example.domain.RoadAxis
 import com.example.domain.RoadProgressSummary
 import com.example.domain.RolePermissions
+import com.example.domain.TeamChatMessage
 import com.example.domain.UserRole
 import com.example.domain.UxMode
 import com.example.ui.components.CreditFooterCard
 import com.example.ui.theme.LocalAlRifVisualConfig
-import com.example.ui.theme.StatusApproved
-import com.example.ui.theme.StatusPartial
 
 enum class MoreSection(val arTitle: String, val enTitle: String) {
     REPORTS("التقارير والطباعة", "Reports & Print"),
+    TEAM_CHAT("غرفة الفريق", "Team Chat"),
     INGESTION("استيراد واتساب / KMZ", "Ingestion Hub"),
     PROPOSALS("ملاحظات ومقترحات", "Voice & Proposals"),
     SYNC_AUDIT("المزامنة والسجل", "Sync & Audit"),
@@ -90,6 +90,7 @@ fun MoreHubScreen(
     progressMap: Map<String, RoadProgressSummary>,
     deliverySections: List<DeliverySection>,
     proposals: List<LocalProposalEntity>,
+    teamMessages: List<TeamChatMessage> = emptyList(),
     preferences: AppPreferences,
     userProfile: FsUserProfile?,
     userRole: UserRole,
@@ -108,6 +109,7 @@ fun MoreHubScreen(
     onImportKmlOrKmz: (String, ByteArray) -> Unit,
     onSubmitVoiceProposal: (String) -> Unit,
     onDecideProposalAdmin: (LocalProposalEntity, Boolean) -> Unit,
+    onSendTeamMessage: (String, String) -> Unit = { _, _ -> },
     onFlushOutbox: () -> Unit,
     onAskAi: (String) -> Unit,
     onSetTheme: (AppThemeMode) -> Unit,
@@ -121,6 +123,9 @@ fun MoreHubScreen(
     onClearUserPin: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onSetAppTitleOverride: (String) -> Unit,
+    onSetCustomLogoUri: (String) -> Unit = {},
+    onSetTelegramGroupUrl: (String) -> Unit = {},
+    onSetHiddenTabsCsv: (String) -> Unit = {},
     onSetAiEnabled: (Boolean) -> Unit,
     onAdminUpdateUser: (String, UserRole, Affiliation, String, String, Boolean) -> Unit,
     onSignOut: () -> Unit,
@@ -154,6 +159,13 @@ fun MoreHubScreen(
 
         when (activeSection) {
             MoreSection.REPORTS -> ReportsTab(groundTruth, roads, progressMap, isAr)
+            MoreSection.TEAM_CHAT -> MoreTeamChatTab(
+                messages = teamMessages,
+                roads = roads,
+                telegramGroupUrl = preferences.telegramGroupUrl,
+                isAr = isAr,
+                onSendMessage = onSendTeamMessage,
+            )
             MoreSection.INGESTION -> IngestionTab(
                 sharedInboxText = sharedInboxText,
                 parsedBatch = parsedBatch,
@@ -193,6 +205,9 @@ fun MoreHubScreen(
                 onClearUserPin = onClearUserPin,
                 onReplayOnboarding = onReplayOnboarding,
                 onSetAppTitleOverride = onSetAppTitleOverride,
+                onSetCustomLogoUri = onSetCustomLogoUri,
+                onSetTelegramGroupUrl = onSetTelegramGroupUrl,
+                onSetHiddenTabsCsv = onSetHiddenTabsCsv,
                 onSetAiEnabled = onSetAiEnabled,
                 onAdminUpdateUser = onAdminUpdateUser,
                 onSignOut = onSignOut,
@@ -210,6 +225,7 @@ private fun ReportsTab(
 ) {
     val context = LocalContext.current
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
     var showPrintDialog by remember { mutableStateOf(false) }
 
     val exportKmzLauncher = rememberLauncherForActivityResult(
@@ -271,7 +287,7 @@ private fun ReportsTab(
                         }
                         HorizontalDivider()
                         val t = groundTruth.comps154Total
-                        Text("الإجمالي (${t.totalLengthKm} كم): فرمة ${t.formPct}% | أولى ${t.g1Pct}% | ثانية ${t.g2Pct}% | موزون ${t.overallWeightedPct}%", fontWeight = FontWeight.Bold, color = StatusApproved)
+                        Text("الإجمالي (${t.totalLengthKm} كم): فرمة ${t.formPct}% | أولى ${t.g1Pct}% | ثانية ${t.g2Pct}% | موزون ${t.overallWeightedPct}%", fontWeight = FontWeight.Bold, color = semantic.approvedFg)
                     }
                 }
             }
@@ -284,7 +300,7 @@ private fun ReportsTab(
                         }
                         HorizontalDivider()
                         val t = groundTruth.complex7Total
-                        Text("الإجمالي (${t.totalLengthKm} كم): فرمة ${t.formPct}% | أولى ${t.g1Pct}% | إجمالي ${t.overallWeightedPct}%", fontWeight = FontWeight.Bold, color = StatusApproved)
+                        Text("الإجمالي (${t.totalLengthKm} كم): فرمة ${t.formPct}% | أولى ${t.g1Pct}% | إجمالي ${t.overallWeightedPct}%", fontWeight = FontWeight.Bold, color = semantic.approvedFg)
                     }
                 }
             }
@@ -297,7 +313,7 @@ private fun ReportsTab(
                         }
                         HorizontalDivider()
                         val bt = groundTruth.basinsTotal
-                        Text("الإجمالي: 6000م³ (${bt.count6000Done}/${bt.count6000Target} = ${bt.pct6000}%) | 1000م³ (${bt.count1000Done}/${bt.count1000Target} = ${bt.pct1000}%)", fontWeight = FontWeight.Bold, color = StatusApproved)
+                        Text("الإجمالي: 6000م³ (${bt.count6000Done}/${bt.count6000Target} = ${bt.pct6000}%) | 1000م³ (${bt.count1000Done}/${bt.count1000Target} = ${bt.pct1000}%)", fontWeight = FontWeight.Bold, color = semantic.approvedFg)
                     }
                 }
             }
@@ -339,6 +355,7 @@ private fun SyncAndAuditTab(
     onFlushOutbox: () -> Unit,
 ) {
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -353,7 +370,7 @@ private fun SyncAndAuditTab(
                         Text(if (isAr) "مزامنة العناصر المعلقة الآن" else "Sync Now")
                     }
                     outbox.forEach { item ->
-                        Text("${item.entityType} (${item.status}) — محاولات: ${item.retryCount} | ${item.lastError}", color = StatusPartial)
+                        Text("${item.entityType} (${item.status}) — محاولات: ${item.retryCount} | ${item.lastError}", color = semantic.partialFg)
                     }
                 }
             }

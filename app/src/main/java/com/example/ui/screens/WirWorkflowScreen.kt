@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.launch
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +23,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.AlertDialog
@@ -51,7 +59,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -71,9 +80,8 @@ import com.example.domain.WirStatus
 import com.example.domain.WirValidationResult
 import com.example.ui.components.WirOutcomeBadge
 import com.example.ui.theme.LocalAlRifVisualConfig
-import com.example.ui.theme.StatusApproved
-import com.example.ui.theme.StatusPartial
-import com.example.ui.theme.StatusRejected
+import java.io.File
+import java.io.FileOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,13 +96,14 @@ fun WirWorkflowScreen(
     canCreate: Boolean = true,
     canDecide: Boolean = true,
     onValidateDraft: (String, LayerCode, RoadSide, Double, Double, String, Boolean) -> WirValidationResult,
-    onCreateWir: (String, String, LayerCode, RoadSide, Double, Double, Double, Double, String, Boolean, String, Int, Boolean) -> Unit,
+    onCreateWir: (String, String, LayerCode, RoadSide, Double, Double, Double, Double, String, Boolean, String, Int, Boolean, List<String>) -> Unit,
     onDecideWir: (WirRecord, List<WirSegment>, String, String) -> Unit,
     onWithdrawWir: (WirRecord) -> Unit,
 ) {
     val context = LocalContext.current
     val isAr = language == AppLanguage.AR
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
 
     var showCreateForm by remember(prefillRoadCode, prefillFromM) {
         mutableStateOf(prefillRoadCode != null && canCreate)
@@ -121,7 +130,20 @@ fun WirWorkflowScreen(
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(4),
-    ) { uris -> attachedPhotos = uris }
+    ) { uris ->
+        val saved = uris.mapNotNull { persistUriToInternalPhoto(context, it) }
+        if (saved.isNotEmpty()) attachedPhotos = (attachedPhotos + saved).take(6)
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview(),
+    ) { bmp ->
+        if (bmp != null) {
+            persistBitmapToInternalPhoto(context, bmp)?.let { uri ->
+                attachedPhotos = (attachedPhotos + uri).take(6)
+            }
+        }
+    }
 
     val filteredWirs = remember(wirs, statusFilter) {
         when (statusFilter) {
@@ -157,6 +179,7 @@ fun WirWorkflowScreen(
                 .background(MaterialTheme.colorScheme.background),
         ) {
             if (showCreateForm && canCreate) {
+                BackHandler { showCreateForm = false }
                 val fromM = StationUtils.parseStation(fromStationStr) ?: 0.0
                 val toM = StationUtils.parseStation(toStationStr) ?: 0.0
                 val validation = remember(roadCode, layer, side, fromM, toM, supersedesId, enforcePrereq, wirs) {
@@ -254,30 +277,52 @@ fun WirWorkflowScreen(
 
                     OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text(if (isAr) "وصف الأعمال" else "Inspection Description") }, modifier = Modifier.fillMaxWidth())
 
-                    OutlinedButton(
-                        onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("wir_photo_picker_btn"),
-                    ) {
-                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (isAr) "إرفاق صور من الموقع (${attachedPhotos.size})" else "Attach Site Photos (${attachedPhotos.size})")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { runCatching { cameraLauncher.launch() } },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wir_camera_btn"),
+                        ) {
+                            Icon(Icons.Filled.AddAPhoto, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isAr) "التقاط بالكاميرا" else "Take Photo")
+                        }
+                        OutlinedButton(
+                            onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("wir_photo_picker_btn"),
+                        ) {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isAr) "المعرض (${attachedPhotos.size})" else "Gallery (${attachedPhotos.size})")
+                        }
                     }
                     if (attachedPhotos.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            attachedPhotos.forEach { uri -> AsyncImage(model = uri, contentDescription = "Site attachment", modifier = Modifier.size(64.dp)) }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(attachedPhotos) { uri ->
+                                AsyncImage(
+                                    model = uri,
+                                    contentDescription = "Site attachment",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(68.dp).clip(RoundedCornerShape(8.dp)),
+                                )
+                            }
                         }
                     }
 
                     if (!validation.isValid) {
-                        Surface(color = Color(0xFFFEE2E2), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().testTag("wir_validation_banner")) {
+                        Surface(
+                            color = semantic.rejectedBg,
+                            border = BorderStroke(1.dp, semantic.rejectedFg),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth().testTag("wir_validation_banner"),
+                        ) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                validation.rangeError?.let { Text("• $it", color = StatusRejected) }
-                                validation.resubmissionBoundsError?.let { Text("• $it", color = StatusRejected) }
+                                validation.rangeError?.let { Text("• $it", color = semantic.rejectedFg) }
+                                validation.resubmissionBoundsError?.let { Text("• $it", color = semantic.rejectedFg) }
                                 validation.overlaps.forEach { ov ->
-                                    Text("• تداخل مع الطلب ${ov.conflictingReqNo} في ${StationUtils.formatStationRange(ov.overlapFromM, ov.overlapToM)}", color = StatusRejected)
+                                    Text("• تداخل مع الطلب ${ov.conflictingReqNo} في ${StationUtils.formatStationRange(ov.overlapFromM, ov.overlapToM)}", color = semantic.rejectedFg)
                                 }
                                 validation.prerequisiteGap?.let { gap ->
-                                    Text("• الطبقة السابقة (${gap.requiredLayer.arName}) غير معتمدة بالكامل في: ${gap.missingIntervals.joinToString(" ، ") { StationUtils.formatStationRange(it.fromM, it.toM) }}", color = StatusRejected)
+                                    Text("• الطبقة السابقة (${gap.requiredLayer.arName}) غير معتمدة بالكامل في: ${gap.missingIntervals.joinToString(" ، ") { StationUtils.formatStationRange(it.fromM, it.toM) }}", color = semantic.rejectedFg)
                                     TextButton(onClick = { enforcePrereq = false }) { Text("تجاوز استثنائي (بصلاحية المشرف)") }
                                 }
                             }
@@ -290,7 +335,9 @@ fun WirWorkflowScreen(
                                 roadCode, company, layer, side, fromM, toM,
                                 depthStr.toDoubleOrNull() ?: 0.25, widthStr.toDoubleOrNull() ?: 10.0,
                                 description, true, supersedesId, attemptNo, !enforcePrereq,
+                                attachedPhotos.map { it.toString() },
                             )
+                            attachedPhotos = emptyList()
                             showCreateForm = false
                         },
                         enabled = validation.isValid && toM > fromM,
@@ -302,6 +349,7 @@ fun WirWorkflowScreen(
                     }
                 }
             } else if (selectedWirForReview != null) {
+                BackHandler { selectedWirForReview = null }
                 WirReviewDetailView(
                     wir = selectedWirForReview!!,
                     relatedTests = soilTests.filter { it.wirId == selectedWirForReview!!.id || it.roadCode == selectedWirForReview!!.roadCode },
@@ -383,7 +431,14 @@ fun WirWorkflowScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     if (wir.attemptNo > 1) {
-                                        Text("إعادة تقديم (محاولة #${wir.attemptNo})", style = MaterialTheme.typography.labelSmall, color = StatusPartial)
+                                        Text("إعادة تقديم (محاولة #${wir.attemptNo})", style = MaterialTheme.typography.labelSmall, color = semantic.partialFg)
+                                    }
+                                    if (wir.photoUris.isNotEmpty()) {
+                                        Text(
+                                            text = if (isAr) "📷 ${wir.photoUris.size} صورة مرفقة" else "📷 ${wir.photoUris.size} photo(s)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
                                     }
                                 }
                             }
@@ -423,10 +478,28 @@ fun WirWorkflowScreen(
                     Text("Req No: ${w.reqNo}", fontWeight = FontWeight.Bold)
                     Text("SHA-256: $hash", style = MaterialTheme.typography.labelSmall)
                     Text("${w.roadCode} | ${StationUtils.formatStationRange(w.fromStationM, w.toStationM)}")
-                    Text("الحالة: ${w.overallOutcome.arName}", color = StatusApproved, fontWeight = FontWeight.Bold)
+                    Text("الحالة: ${w.overallOutcome.arName}", color = semantic.approvedFg, fontWeight = FontWeight.Bold)
                 }
             },
             confirmButton = { TextButton(onClick = { qrModalWir = null }) { Text("إغلاق") } },
         )
     }
 }
+
+private fun persistBitmapToInternalPhoto(context: Context, bmp: Bitmap): Uri? = runCatching {
+    val dir = File(context.filesDir, "wir_photos").apply { mkdirs() }
+    val out = File(dir, "cam_${System.currentTimeMillis()}.jpg")
+    FileOutputStream(out).use { fos ->
+        bmp.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+    }
+    Uri.fromFile(out)
+}.getOrNull()
+
+private fun persistUriToInternalPhoto(context: Context, uri: Uri): Uri? = runCatching {
+    val dir = File(context.filesDir, "wir_photos").apply { mkdirs() }
+    val out = File(dir, "gal_${System.currentTimeMillis()}_${uri.hashCode()}.jpg")
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        FileOutputStream(out).use { output -> input.copyTo(output) }
+    } ?: return@runCatching null
+    Uri.fromFile(out)
+}.getOrNull()

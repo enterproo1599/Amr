@@ -41,6 +41,25 @@ object WirPdfPrinter {
         return digest.joinToString("") { "%02x".format(it) }.take(16).uppercase()
     }
 
+    fun printExecutiveReport(
+        context: Context,
+        title: String,
+        asOf: String,
+        rows: List<com.example.domain.ExecutiveCompanyRow>,
+        options: DirectPrintOptions = DirectPrintOptions(),
+    ) {
+        val lines = rows.map { r ->
+            "${r.company} (${r.totalLengthKm} كم): فرمة ${r.formPct}% | أولى ${r.g1Pct}% | ثانية ${r.g2Pct}% | إجمالي ${r.overallWeightedPct}%"
+        }
+        printExecutiveSummarySheet(
+            context = context,
+            title = title,
+            asOf = asOf,
+            lines = lines,
+            options = options,
+        )
+    }
+
     fun printExecutiveSummarySheet(
         context: Context,
         title: String,

@@ -42,6 +42,7 @@ import com.example.domain.SnapResult
 import com.example.domain.SoilTestRecord
 import com.example.domain.StationSheetRow
 import com.example.domain.StationUtils
+import com.example.domain.TeamChatMessage
 import com.example.domain.UserRole
 import com.example.domain.UxMode
 import com.example.domain.WirEngine
@@ -51,7 +52,6 @@ import com.example.domain.WirSegment
 import com.example.domain.WirStatus
 import com.example.domain.WirValidationResult
 import com.google.firebase.auth.FirebaseUser
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -81,19 +81,24 @@ class MainViewModel(
 
     private val _extraRoads = MutableStateFlow<List<RoadAxis>>(emptyList())
 
-    val allRoads: StateFlow<List<RoadAxis>> = combine(_groundTruth, _extraRoads) { gt, extra ->
-        (gt?.roads.orEmpty() + extra).distinctBy { it.code }
+    private val savedCustomRoads: StateFlow<List<RoadAxis>> = dao.observeCustomRoads()
+        .map { list -> list.map { it.toDomain() } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val allRoads: StateFlow<List<RoadAxis>> = combine(_groundTruth, _extraRoads, savedCustomRoads) { gt, extra, custom ->
+        // Put savedCustomRoads last in map so user/admin CAD overrides win cleanly
+        val merged = linkedMapOf<String, RoadAxis>()
+        gt?.roads.orEmpty().forEach { merged[it.code] = it }
+        extra.forEach { merged[it.code] = it }
+        custom.forEach { merged[it.code] = it }
+        merged.values.toList()
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val preferences: StateFlow<AppPreferences> = settingsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppPreferences())
 
     val userProfile: StateFlow<FsUserProfile?> = firestoreRepo.observeUserProfile(user.uid)
-        .catch { cause ->
-            val unwrapped = FirestoreRepository.unwrapFirestoreError(cause)
-            if (unwrapped is CancellationException) throw unwrapped
-            emit(null)
-        }
+        .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val isCreatorEmail: Boolean =
@@ -155,6 +160,10 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val proposals: StateFlow<List<LocalProposalEntity>> = dao.observeProposals()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val teamMessages: StateFlow<List<TeamChatMessage>> = dao.observeTeamMessages()
+        .map { list -> list.map { it.toDomain() } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val roadProgressMap: StateFlow<Map<String, RoadProgressSummary>> =
@@ -417,6 +426,7 @@ class MainViewModel(
         supersedesWirId: String = "",
         attemptNo: Int = 1,
         bypassPrerequisite: Boolean = false,
+        photoUris: List<String> = emptyList(),
     ) {
         if (!RolePermissions.canCreateOrSubmitWir(userRole.value)) {
             _statusBanner.value = "صلاحيتك الحالية للعرض فقط — تواصل مع مدير النظام للتفعيل"
@@ -426,7 +436,7 @@ class MainViewModel(
             val qcName = userProfile.value?.displayName ?: user.displayName ?: "مهندس جودة"
             _statusBanner.value = actions.createAndSubmitWir(
                 preferences.value.activeProjectId, roadCode, company, layer, side, fromM, toM,
-                depthM, widthM, description, submitImmediately, supersedesWirId, attemptNo, bypassPrerequisite, qcName, actorRoleCode(),
+                depthM, widthM, description, submitImmediately, supersedesWirId, attemptNo, bypassPrerequisite, qcName, actorRoleCode(), photoUris,
             )
         }
     }
@@ -561,6 +571,32 @@ class MainViewModel(
         }
     }
 
+    fun sendTeamMessage(body: String, roadCode: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sender = userProfile.value?.displayName ?: user.displayName ?: "مهندس الميدان"
+            actions.sendTeamMessage(sender, userRole.value.arName, body, roadCode)
+        }
+    }
+
+    fun upsertCustomRoad(road: RoadAxis) {
+        if (!RolePermissions.canImportDeliveriesOrGis(userRole.value)) {
+            _statusBanner.value = "تعديل مسارات الـ CAD متاح للاستشاري والإدارة فقط"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            actions.saveCustomRoad(road, actorRoleCode())
+            _statusBanner.value = "تم حفظ تعديل المحور ${road.code}"
+        }
+    }
+
+    fun deleteCustomRoad(code: String) {
+        if (!RolePermissions.canManageUsersAndSettings(userRole.value)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            actions.deleteCustomRoad(code, actorRoleCode())
+            _statusBanner.value = "تم استعادة المحور $code للأصل"
+        }
+    }
+
     fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { settingsRepo.setThemeMode(mode) }
     fun setUxMode(mode: UxMode) = viewModelScope.launch { settingsRepo.setUxMode(mode) }
     fun setLanguage(lang: AppLanguage) = viewModelScope.launch { settingsRepo.setLanguage(lang) }
@@ -570,6 +606,9 @@ class MainViewModel(
     fun setFontScale(scale: Float) = viewModelScope.launch { settingsRepo.setFontScale(scale) }
     fun setOnboardingCompleted(done: Boolean) = viewModelScope.launch { settingsRepo.setOnboardingCompleted(done) }
     fun setAppTitleOverride(title: String) = viewModelScope.launch { settingsRepo.setAppTitleOverride(title) }
+    fun setCustomLogoUri(uri: String) = viewModelScope.launch { settingsRepo.setCustomLogoUri(uri) }
+    fun setTelegramGroupUrl(url: String) = viewModelScope.launch { settingsRepo.setTelegramGroupUrl(url) }
+    fun setHiddenTabsCsv(csv: String) = viewModelScope.launch { settingsRepo.setHiddenTabsCsv(csv) }
     fun setUserPin(pin: String) = viewModelScope.launch { settingsRepo.setUserPin(pin) }
     fun clearUserPin() = viewModelScope.launch { settingsRepo.clearUserPin() }
     fun setAiCopilotEnabled(enabled: Boolean) = viewModelScope.launch { settingsRepo.setAiCopilotEnabled(enabled) }

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.Dashboard
@@ -66,6 +68,7 @@ import com.example.domain.RolePermissions
 import com.example.ui.AuthUiState
 import com.example.ui.AuthViewModel
 import com.example.ui.MainViewModel
+import com.example.ui.components.AlRifLogoMark
 import com.example.ui.components.AuthGateScreen
 import com.example.ui.components.CrashRecoveryScreen
 import com.example.ui.components.ExitConfirmationDialog
@@ -206,6 +209,7 @@ class MainActivity : ComponentActivity() {
                                 language = prefs.language,
                                 themeMode = prefs.themeMode,
                                 appTitleOverride = prefs.appTitleOverride,
+                                customLogoUri = prefs.customLogoUri,
                                 onSignInClick = { authViewModel.signInWithGoogle(context) },
                                 onGuestEntryClick = { authViewModel.enterGuestMode() },
                                 onToggleLanguage = { l -> scope.launch { settingsRepo.setLanguage(l) } },
@@ -218,6 +222,8 @@ class MainActivity : ComponentActivity() {
                         SplashOverlayScreen(
                             durationSec = prefs.splashDurationSec,
                             language = prefs.language,
+                            customLogoUri = prefs.customLogoUri,
+                            appTitleOverride = prefs.appTitleOverride,
                             onFinished = { splashDismissed = true },
                         )
                     }
@@ -288,6 +294,7 @@ private fun AuthenticatedShell(
     val outbox by vm.outboxItems.collectAsStateWithLifecycle()
     val auditLogs by vm.auditLogs.collectAsStateWithLifecycle()
     val proposals by vm.proposals.collectAsStateWithLifecycle()
+    val teamMessages by vm.teamMessages.collectAsStateWithLifecycle()
     val checklist by vm.completenessChecklist.collectAsStateWithLifecycle()
     val selectedRoadCode by vm.selectedRoadCode.collectAsStateWithLifecycle()
     val gpsSnap by vm.gpsSnap.collectAsStateWithLifecycle()
@@ -331,7 +338,19 @@ private fun AuthenticatedShell(
 
     val isAr = preferences.language == AppLanguage.AR
     val headerTitle = preferences.appTitleOverride.ifBlank {
-        if (isAr) "الريف المصرى — ${AppCredits.CONSULTANT_NAME_AR.take(20)}" else "Al-Rif Al-Masry QC"
+        if (isAr) "الريف المصرى — مكتب د/ حسن مهدي" else "Al-Rif Al-Masry QC"
+    }
+    val hiddenTabs = preferences.hiddenTabsSet
+    val visibleDestinations = remember(hiddenTabs) {
+        AppDestination.all.filter { dest ->
+            dest == AppDestination.Home || dest == AppDestination.More || !hiddenTabs.contains(dest.route)
+        }
+    }
+
+    LaunchedEffect(visibleDestinations, currentRoute) {
+        if (visibleDestinations.none { it.route == currentRoute }) {
+            navigateTab(AppDestination.Home.route)
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -342,14 +361,26 @@ private fun AuthenticatedShell(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
-                    title = { Text(text = headerTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            AlRifLogoMark(customLogoUri = preferences.customLogoUri, size = 34.dp)
+                            Text(
+                                text = headerTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
                 )
             },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar {
-                        AppDestination.all.forEach { dest ->
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        visibleDestinations.forEach { dest ->
                             NavigationBarItem(
                                 selected = currentRoute == dest.route,
                                 onClick = { navigateTab(dest.route) },
@@ -364,8 +395,8 @@ private fun AuthenticatedShell(
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                 if (useRail) {
-                    NavigationRail {
-                        AppDestination.all.forEach { dest ->
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+                        visibleDestinations.forEach { dest ->
                             NavigationRailItem(
                                 selected = currentRoute == dest.route,
                                 onClick = { navigateTab(dest.route) },
@@ -390,6 +421,8 @@ private fun AuthenticatedShell(
                             userRole = userRole,
                             isPendingActivation = isPendingActivation,
                             preferences = preferences,
+                            roads = allRoads,
+                            deliverySections = deliverySections,
                             wirs = wirs,
                             outbox = outbox,
                             checklistItems = checklist,
@@ -413,6 +446,7 @@ private fun AuthenticatedShell(
                             onGpsFix = vm::snapGpsCoordinate,
                             onImportKmlOrKmz = vm::importKmlOrKmzBytes,
                             onImportDxf = vm::importDxfText,
+                            onUpsertRoad = vm::upsertCustomRoad,
                             onOpenCreateWirForRoad = { code, fromM, toM ->
                                 prefillRoad = code
                                 prefillFrom = fromM
@@ -428,6 +462,7 @@ private fun AuthenticatedShell(
                             progressMap = progressMap,
                             stationRows = stationRows,
                             language = preferences.language,
+                            canEditCad = RolePermissions.canImportDeliveriesOrGis(userRole),
                             onCreateWirOnInterval = { code, fromM, toM ->
                                 prefillRoad = code
                                 prefillFrom = fromM
@@ -435,6 +470,7 @@ private fun AuthenticatedShell(
                                 navigateTab(AppDestination.Wir.route)
                             },
                             onImportStationSheetCsv = vm::importStationSheetCsv,
+                            onUpsertRoad = vm::upsertCustomRoad,
                         )
                     }
                     composable(AppDestination.Wir.route) {
@@ -450,9 +486,9 @@ private fun AuthenticatedShell(
                             canCreate = RolePermissions.canCreateOrSubmitWir(userRole),
                             canDecide = RolePermissions.canDecideWir(userRole),
                             onValidateDraft = vm::validateWirDraft,
-                            onCreateWir = { r, c, l, s, fm, tm, dm, wm, desc, sub, supId, att, bypass ->
+                            onCreateWir = { r, c, l, s, fm, tm, dm, wm, desc, sub, supId, att, bypass, photos ->
                                 prefillRoad = null
-                                vm.createAndSubmitWir(r, c, l, s, fm, tm, dm, wm, desc, sub, supId, att, bypass)
+                                vm.createAndSubmitWir(r, c, l, s, fm, tm, dm, wm, desc, sub, supId, att, bypass, photos)
                             },
                             onDecideWir = vm::decideWirWithSegments,
                             onWithdrawWir = vm::withdrawWir,
@@ -481,6 +517,7 @@ private fun AuthenticatedShell(
                             progressMap = progressMap,
                             deliverySections = deliverySections,
                             proposals = proposals,
+                            teamMessages = teamMessages,
                             preferences = preferences,
                             userProfile = userProfile,
                             userRole = userRole,
@@ -499,6 +536,7 @@ private fun AuthenticatedShell(
                             onImportKmlOrKmz = vm::importKmlOrKmzBytes,
                             onSubmitVoiceProposal = vm::submitVoiceProposal,
                             onDecideProposalAdmin = vm::decideProposalAdmin,
+                            onSendTeamMessage = vm::sendTeamMessage,
                             onFlushOutbox = vm::flushOutbox,
                             onAskAi = vm::askAiCopilot,
                             onSetTheme = vm::setThemeMode,
@@ -515,6 +553,9 @@ private fun AuthenticatedShell(
                                 navigateTab(AppDestination.Home.route)
                             },
                             onSetAppTitleOverride = vm::setAppTitleOverride,
+                            onSetCustomLogoUri = vm::setCustomLogoUri,
+                            onSetTelegramGroupUrl = vm::setTelegramGroupUrl,
+                            onSetHiddenTabsCsv = vm::setHiddenTabsCsv,
                             onSetAiEnabled = vm::setAiCopilotEnabled,
                             onAdminUpdateUser = vm::updateUserRoleAdmin,
                             onSignOut = onSignOut,

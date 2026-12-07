@@ -29,18 +29,11 @@ import com.example.domain.WirOutcome
 import com.example.domain.WirStatus
 import com.example.ui.theme.ArefRuqaaFontFamily
 import com.example.ui.theme.LocalAlRifVisualConfig
-import com.example.ui.theme.StatusApproved
-import com.example.ui.theme.StatusApprovedBg
-import com.example.ui.theme.StatusPartial
-import com.example.ui.theme.StatusPartialBg
-import com.example.ui.theme.StatusPending
-import com.example.ui.theme.StatusPendingBg
-import com.example.ui.theme.StatusRejected
-import com.example.ui.theme.StatusRejectedBg
 
 @Composable
 fun CreditFooterCard(language: AppLanguage) {
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.medium,
@@ -73,7 +66,7 @@ fun CreditFooterCard(language: AppLanguage) {
                 fontFamily = ArefRuqaaFontFamily,
                 fontSize = 18.sp,
                 lineHeight = 26.sp,
-                color = MaterialTheme.colorScheme.primary,
+                color = semantic.accentGold,
                 textAlign = TextAlign.Center,
             )
             Text(
@@ -88,12 +81,33 @@ fun CreditFooterCard(language: AppLanguage) {
 
 @Composable
 fun WirOutcomeBadge(outcome: WirOutcome, status: WirStatus, language: AppLanguage) {
+    val semantic = LocalAlRifVisualConfig.current.semanticColors
     val (bg, fg, label) = when {
-        status == WirStatus.WITHDRAWN -> Triple(Color(0xFFE2E8F0), Color(0xFF334155), if (language == AppLanguage.AR) "مسحوب" else "Withdrawn")
-        outcome == WirOutcome.APPROVED -> Triple(StatusApprovedBg, StatusApproved, if (language == AppLanguage.AR) outcome.arName else outcome.enName)
-        outcome == WirOutcome.PARTIALLY_APPROVED -> Triple(StatusPartialBg, StatusPartial, if (language == AppLanguage.AR) outcome.arName else outcome.enName)
-        outcome == WirOutcome.NOT_APPROVED -> Triple(StatusRejectedBg, StatusRejected, if (language == AppLanguage.AR) outcome.arName else outcome.enName)
-        else -> Triple(StatusPendingBg, StatusPending, if (language == AppLanguage.AR) status.arName else status.enName)
+        status == WirStatus.WITHDRAWN -> Triple(
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+            if (language == AppLanguage.AR) "مسحوب" else "Withdrawn",
+        )
+        outcome == WirOutcome.APPROVED -> Triple(
+            semantic.approvedBg,
+            semantic.approvedFg,
+            if (language == AppLanguage.AR) outcome.arName else outcome.enName,
+        )
+        outcome == WirOutcome.PARTIALLY_APPROVED -> Triple(
+            semantic.partialBg,
+            semantic.partialFg,
+            if (language == AppLanguage.AR) outcome.arName else outcome.enName,
+        )
+        outcome == WirOutcome.NOT_APPROVED -> Triple(
+            semantic.rejectedBg,
+            semantic.rejectedFg,
+            if (language == AppLanguage.AR) outcome.arName else outcome.enName,
+        )
+        else -> Triple(
+            semantic.infoBg,
+            semantic.infoFg,
+            if (language == AppLanguage.AR) status.arName else status.enName,
+        )
     }
     Surface(
         color = bg,
@@ -116,6 +130,7 @@ fun LayerProgressRow(
     detail: String,
     barColor: Color,
 ) {
+    val semantic = LocalAlRifVisualConfig.current.semanticColors
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -133,7 +148,7 @@ fun LayerProgressRow(
         LinearProgressIndicator(
             progress = { (percent.toFloat() / 100f).coerceIn(0f, 1f) },
             color = barColor,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            trackColor = semantic.trackBg,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)

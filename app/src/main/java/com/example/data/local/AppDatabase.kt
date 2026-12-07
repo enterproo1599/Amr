@@ -8,6 +8,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -80,6 +82,21 @@ interface AppDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProposal(proposal: LocalProposalEntity)
+
+    @Query("SELECT * FROM local_team_messages ORDER BY createdAtMillis DESC LIMIT 200")
+    fun observeTeamMessages(): Flow<List<LocalTeamMessageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTeamMessage(msg: LocalTeamMessageEntity)
+
+    @Query("SELECT * FROM local_custom_roads ORDER BY code ASC")
+    fun observeCustomRoads(): Flow<List<LocalCustomRoadEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomRoad(road: LocalCustomRoadEntity)
+
+    @Query("DELETE FROM local_custom_roads WHERE code = :code")
+    suspend fun deleteCustomRoad(code: String)
 }
 
 @Database(
@@ -93,16 +110,18 @@ interface AppDao {
         SyncOutboxEntity::class,
         LocalAuditLogEntity::class,
         LocalProposalEntity::class,
+        LocalTeamMessageEntity::class,
+        LocalCustomRoadEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun appDao(): AppDao
 
     companion object {
-        private val MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
-            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `local_proposals` (
@@ -125,6 +144,40 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `local_wirs` ADD COLUMN `photoUrisCsv` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_team_messages` (
+                        `id` TEXT NOT NULL PRIMARY KEY,
+                        `userId` TEXT NOT NULL,
+                        `senderName` TEXT NOT NULL,
+                        `senderRole` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `roadCode` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_custom_roads` (
+                        `code` TEXT NOT NULL PRIMARY KEY,
+                        `primaryCompany` TEXT NOT NULL,
+                        `lengthM` REAL NOT NULL,
+                        `startM` REAL NOT NULL,
+                        `endM` REAL NOT NULL,
+                        `partsJson` TEXT NOT NULL,
+                        `projectId` TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -134,7 +187,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "al_rif_al_masry_qc.db",
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
         }
     }

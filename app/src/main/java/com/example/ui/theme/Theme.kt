@@ -9,6 +9,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -20,13 +21,86 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.AppLanguage
 import com.example.domain.AppThemeMode
 
+@Immutable
+data class AlRifSemanticColors(
+    val approvedFg: Color,
+    val approvedBg: Color,
+    val partialFg: Color,
+    val partialBg: Color,
+    val rejectedFg: Color,
+    val rejectedBg: Color,
+    val infoFg: Color,
+    val infoBg: Color,
+    val layerForm: Color,
+    val layerG1: Color,
+    val layerG2: Color,
+    val trackBg: Color,
+    val accentGold: Color,
+)
+
+private val NightSemanticColors = AlRifSemanticColors(
+    approvedFg = DarkStatusApproved,
+    approvedBg = DarkStatusApprovedBg,
+    partialFg = DarkStatusPartial,
+    partialBg = DarkStatusPartialBg,
+    rejectedFg = DarkStatusRejected,
+    rejectedBg = DarkStatusRejectedBg,
+    infoFg = DarkStatusPending,
+    infoBg = DarkStatusPendingBg,
+    layerForm = FormOrange,
+    layerG1 = SubbaseG1Gold,
+    layerG2 = SubbaseG2Green,
+    trackBg = Color(0xFF22314F),
+    accentGold = CreatorGold,
+)
+
+private val DaySemanticColors = AlRifSemanticColors(
+    approvedFg = StatusApproved,
+    approvedBg = StatusApprovedBg,
+    partialFg = StatusPartial,
+    partialBg = StatusPartialBg,
+    rejectedFg = StatusRejected,
+    rejectedBg = StatusRejectedBg,
+    infoFg = StatusPending,
+    infoBg = StatusPendingBg,
+    layerForm = Color(0xFFC2410C),
+    layerG1 = Color(0xFF92400E),
+    layerG2 = Color(0xFF15803D),
+    trackBg = Color(0xFFE2E8F0),
+    accentGold = Color(0xFFB45309),
+)
+
+private val SunlightSemanticColors = AlRifSemanticColors(
+    approvedFg = Color(0xFF005522),
+    approvedBg = Color(0xFFD9F9E6),
+    partialFg = Color(0xFF663300),
+    partialBg = Color(0xFFFEF3C7),
+    rejectedFg = Color(0xFF880000),
+    rejectedBg = Color(0xFFFFD6D6),
+    infoFg = Color(0xFF003399),
+    infoBg = Color(0xFFDCE7FF),
+    layerForm = Color(0xFF9A3412),
+    layerG1 = Color(0xFF78350F),
+    layerG2 = Color(0xFF005522),
+    trackBg = Color(0xFFCBD5E1),
+    accentGold = Color(0xFF78350F),
+)
+
 data class AlRifVisualConfig(
-    val themeMode: AppThemeMode = AppThemeMode.DAY,
+    val themeMode: AppThemeMode = AppThemeMode.NIGHT,
     val reduceMotion: Boolean = false,
     val fontScale: Float = 1.0f,
 ) {
+    val isDark: Boolean get() = themeMode == AppThemeMode.NIGHT
     val isSunlight: Boolean get() = themeMode == AppThemeMode.SUNLIGHT
     val cardBorderWidth: Dp get() = if (isSunlight) 2.dp else 1.dp
+
+    val semanticColors: AlRifSemanticColors
+        get() = when (themeMode) {
+            AppThemeMode.NIGHT -> NightSemanticColors
+            AppThemeMode.DAY -> DaySemanticColors
+            AppThemeMode.SUNLIGHT -> SunlightSemanticColors
+        }
 
     @Composable
     fun cardBorder(): BorderStroke = BorderStroke(
@@ -66,14 +140,16 @@ val DayColorScheme: ColorScheme = lightColorScheme(
 val NightColorScheme: ColorScheme = darkColorScheme(
     primary = NightPrimary,
     onPrimary = NightOnPrimary,
-    primaryContainer = Color(0xFF422F05),
-    onPrimaryContainer = Color(0xFFFFEBC7),
+    primaryContainer = Color(0xFF1B3566),
+    onPrimaryContainer = Color(0xFFDBEAFE),
     secondary = NightSecondary,
     onSecondary = NightOnSecondary,
-    secondaryContainer = Color(0xFF0A3D38),
-    onSecondaryContainer = Color(0xFFCFF5EE),
-    tertiary = Color(0xFF93C5FD),
-    onTertiary = Color(0xFF0B2545),
+    secondaryContainer = Color(0xFF0F3B26),
+    onSecondaryContainer = Color(0xFFBBF7D0),
+    tertiary = CreatorGold,
+    onTertiary = Color(0xFF211800),
+    tertiaryContainer = Color(0xFF3E3007),
+    onTertiaryContainer = Color(0xFFFEF08A),
     background = NightBackground,
     onBackground = NightOnSurface,
     surface = NightSurface,
@@ -81,9 +157,9 @@ val NightColorScheme: ColorScheme = darkColorScheme(
     surfaceVariant = NightSurfaceVariant,
     onSurfaceVariant = NightOnSurfaceVariant,
     outline = NightOutline,
-    error = Color(0xFFFCA5A5),
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF5C1515),
+    error = DarkStatusRejected,
+    onError = Color(0xFF3B090C),
+    errorContainer = DarkStatusRejectedBg,
     onErrorContainer = Color(0xFFFEE2E2),
 )
 
@@ -126,7 +202,7 @@ fun colorSchemeFor(mode: AppThemeMode): ColorScheme = when (mode) {
 
 @Composable
 fun AlRifAlMasryTheme(
-    themeMode: AppThemeMode = AppThemeMode.DAY,
+    themeMode: AppThemeMode = AppThemeMode.NIGHT,
     language: AppLanguage = AppLanguage.AR,
     reduceMotion: Boolean = false,
     fontScale: Float = 1.0f,

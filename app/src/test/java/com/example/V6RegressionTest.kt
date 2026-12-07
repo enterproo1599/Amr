@@ -29,7 +29,16 @@ import com.example.domain.WirStatus
 import com.example.ui.AuthUiState
 import com.example.ui.components.AuthGateScreen
 import com.example.ui.screens.GuestShell
+import androidx.room.Room
+import com.example.data.local.AppDatabase
+import com.example.data.local.LocalCustomRoadEntity
+import com.example.data.local.LocalTeamMessageEntity
+import com.example.data.local.LocalMappers.toCustomEntity
+import com.example.data.local.LocalMappers.toDomain
+import com.example.data.local.LocalMappers.toEntity
+import com.example.data.remote.FirestoreRepository
 import com.example.ui.theme.AlRifAlMasryTheme
+import com.example.ui.theme.AlRifVisualConfig
 import com.example.ui.theme.ContrastMath
 import com.example.ui.theme.DayBackground
 import com.example.ui.theme.DayOnSurface
@@ -38,9 +47,12 @@ import com.example.ui.theme.DaySurface
 import com.example.ui.theme.NightBackground
 import com.example.ui.theme.NightOnSurface
 import com.example.ui.theme.NightPrimary
+import com.example.ui.theme.NightSurface
 import com.example.ui.theme.SunBackground
 import com.example.ui.theme.SunOnSurface
 import com.example.ui.theme.SunPrimary
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -262,5 +274,90 @@ class V6RegressionTest {
         assertTrue(checklist.any { it.id == "station_levels" && it.severity == ChecklistSeverity.WARNING })
         assertTrue(checklist.any { it.id == "lab_proctor" && it.severity == ChecklistSeverity.WARNING })
         assertTrue(checklist.any { it.id == "sync_outbox" && it.severity == ChecklistSeverity.WARNING })
+    }
+
+    @Test
+    fun `night semantic status colors and defaults meet readability and visual specs`() {
+        val nightSemantic = AlRifVisualConfig(themeMode = AppThemeMode.NIGHT).semanticColors
+        assertTrue(ContrastMath.contrastRatio(nightSemantic.approvedFg, nightSemantic.approvedBg) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(nightSemantic.rejectedFg, nightSemantic.rejectedBg) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(nightSemantic.partialFg, nightSemantic.partialBg) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(nightSemantic.layerForm, NightSurface) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(nightSemantic.layerG1, NightSurface) >= 4.5)
+        assertTrue(ContrastMath.contrastRatio(nightSemantic.layerG2, NightSurface) >= 4.5)
+
+        val defaultPrefs = AppPreferences()
+        assertEquals(AppThemeMode.NIGHT, defaultPrefs.themeMode)
+        assertTrue(defaultPrefs.splashDurationSec >= 2.5f)
+    }
+
+    @Test
+    fun `dxf export round-trip and room v3 entities with photo URIs work cleanly`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val road = RoadAxis(
+            code = "SR_CAD1",
+            lengthM = 120.0,
+            startM = 0.0,
+            endM = 120.0,
+            parts = listOf(
+                RoadPart(
+                    0.0,
+                    120.0,
+                    listOf(
+                        LatLon(29.901, 28.221, 0.0),
+                        LatLon(29.902, 28.222, 120.0),
+                    ),
+                ),
+            ),
+            primaryCompany = "الخليج",
+        )
+        val dxf = IngestionParsers.exportRoadsToDxf(listOf(road))
+        val parsed = IngestionParsers.parseDxfPolylines(dxf)
+        assertEquals(1, parsed.size)
+        assertEquals("SR_CAD1", parsed.first().code)
+
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.appDao()
+            val wir = WirRecord(
+                id = "w_photo",
+                userId = "u1",
+                memberUids = listOf("u1"),
+                reqNo = "WIR-99",
+                projectId = "P1_154KM",
+                companyId = "الخليج",
+                roadCode = "SR_CAD1",
+                fromStationM = 0.0,
+                toStationM = 120.0,
+                photoUris = listOf("file:///tmp/cam_1.jpg", "file:///tmp/gal_2.jpg"),
+            )
+            dao.upsertWir(wir.toEntity())
+            val storedWir = dao.observeWirs().first().first().toDomain()
+            assertEquals(2, storedWir.photoUris.size)
+
+            dao.insertTeamMessage(
+                LocalTeamMessageEntity(
+                    id = "m1",
+                    userId = "u1",
+                    senderName = "م/ عمرو",
+                    senderRole = "مدير النظام",
+                    body = "استلام قطاع SR_CAD1 اليوم",
+                    roadCode = "SR_CAD1",
+                    createdAtMillis = 12345L,
+                ),
+            )
+            assertEquals(1, dao.observeTeamMessages().first().size)
+
+            dao.upsertCustomRoad(road.toCustomEntity())
+            assertEquals(1, dao.observeCustomRoads().first().size)
+        } finally {
+            db.close()
+        }
+
+        // Guarded Firebase initialization never throws even when Google Services isn't bound
+        val repo = FirestoreRepository(context, authOrNull = null)
+        assertFalse(repo.isFirebaseReady)
     }
 }

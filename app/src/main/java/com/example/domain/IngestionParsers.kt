@@ -486,6 +486,37 @@ object IngestionParsers {
         return sb.toString()
     }
 
+    fun exportRoadsToDxf(roads: List<RoadAxis>): String = buildString {
+        appendLine("0")
+        appendLine("SECTION")
+        appendLine("2")
+        appendLine("ENTITIES")
+        for (road in roads) {
+            val layer = road.code.replace(Regex("""[^\w\-]"""), "_").ifBlank { "ROAD" }
+            for (part in road.parts) {
+                if (part.points.size < 2) continue
+                appendLine("0")
+                appendLine("LWPOLYLINE")
+                appendLine("8")
+                appendLine(layer)
+                appendLine("90")
+                appendLine(part.points.size.toString())
+                appendLine("70")
+                appendLine("0")
+                for (pt in part.points) {
+                    appendLine("10")
+                    appendLine(String.format(Locale.US, "%.6f", pt.lon))
+                    appendLine("20")
+                    appendLine(String.format(Locale.US, "%.6f", pt.lat))
+                }
+            }
+        }
+        appendLine("0")
+        appendLine("ENDSEC")
+        appendLine("0")
+        appendLine("EOF")
+    }
+
     private fun escapeXml(s: String): String = s
         .replace("&", "&amp;")
         .replace("<", "&lt;")

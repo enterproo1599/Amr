@@ -2,15 +2,20 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallSplit
@@ -39,12 +44,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.pdf.DirectPrintOptions
 import com.example.data.pdf.PrintPaperSize
 import com.example.domain.AppLanguage
@@ -58,9 +66,6 @@ import com.example.domain.WirSegment
 import com.example.domain.WirStatus
 import com.example.ui.components.WirOutcomeBadge
 import com.example.ui.theme.LocalAlRifVisualConfig
-import com.example.ui.theme.StatusApproved
-import com.example.ui.theme.StatusPartial
-import com.example.ui.theme.StatusRejected
 
 @Composable
 fun WirReviewDetailView(
@@ -77,6 +82,8 @@ fun WirReviewDetailView(
     onShowQr: () -> Unit,
 ) {
     val visualConfig = LocalAlRifVisualConfig.current
+    val semantic = visualConfig.semanticColors
+    var previewPhotoUri by remember { mutableStateOf<String?>(null) }
     val editableSegments = remember(wir.id) {
         mutableStateListOf<WirSegment>().apply {
             if (wir.segments.isNotEmpty()) addAll(wir.segments)
@@ -129,6 +136,26 @@ fun WirReviewDetailView(
                 Text("المحطات: ${StationUtils.formatStationRange(wir.fromStationM, wir.toStationM)}")
                 if (wir.inspectionDescription.isNotBlank()) {
                     Text(wir.inspectionDescription, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (wir.photoUris.isNotEmpty()) {
+                    Text(
+                        text = if (isAr) "صور الموقع المرفقة (${wir.photoUris.size}):" else "Attached Photos (${wir.photoUris.size}):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(wir.photoUris) { photoUri ->
+                            AsyncImage(
+                                model = photoUri,
+                                contentDescription = "WIR photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { previewPhotoUri = photoUri },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -214,7 +241,7 @@ fun WirReviewDetailView(
                 Text(
                     text = "النتيجة المجمعة: ${previewOutcome.arName}",
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (previewOutcome == WirOutcome.APPROVED) StatusApproved else StatusPartial,
+                    color = if (previewOutcome == WirOutcome.APPROVED) semantic.approvedFg else semantic.partialFg,
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -242,12 +269,30 @@ fun WirReviewDetailView(
                     relatedTests.take(5).forEach { t ->
                         Text(
                             text = "${t.testNo} | ${StationUtils.formatStation(t.stationM)} | ${t.compactionPct}% (${if (t.passed) "ناجح" else "راسب"})",
-                            color = if (t.passed) StatusApproved else StatusRejected,
+                            color = if (t.passed) semantic.approvedFg else semantic.rejectedFg,
                         )
                     }
                 }
             }
         }
+    }
+
+    if (previewPhotoUri != null) {
+        AlertDialog(
+            onDismissRequest = { previewPhotoUri = null },
+            title = { Text(if (isAr) "معاينة صورة الموقع" else "Site Photo Preview") },
+            text = {
+                AsyncImage(
+                    model = previewPhotoUri,
+                    contentDescription = "Full site photo preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().height(260.dp),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { previewPhotoUri = null }) { Text(if (isAr) "إغلاق" else "Close") }
+            },
+        )
     }
 }
 

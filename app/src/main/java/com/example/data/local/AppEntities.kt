@@ -4,16 +4,20 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.example.domain.DeliverySection
 import com.example.domain.LabTestRecord
+import com.example.domain.LatLon
 import com.example.domain.LayerCode
+import com.example.domain.RoadAxis
+import com.example.domain.RoadPart
 import com.example.domain.RoadSide
 import com.example.domain.SandConeCalibration
+import com.example.domain.SegmentGrade
 import com.example.domain.SoilTestRecord
 import com.example.domain.StationSheetRow
+import com.example.domain.TeamChatMessage
 import com.example.domain.WirOutcome
 import com.example.domain.WirRecord
 import com.example.domain.WirSegment
 import com.example.domain.WirStatus
-import com.example.domain.SegmentGrade
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -47,6 +51,7 @@ data class LocalWirEntity(
     val version: Int,
     val updatedAtMillis: Long,
     val syncStatus: String,
+    val photoUrisCsv: String = "",
 )
 
 @Entity(tableName = "local_soil_tests")
@@ -131,7 +136,7 @@ data class SyncOutboxEntity(
     val payloadJson: String,
     val retryCount: Int,
     val lastError: String,
-    val status: String, // PENDING, SYNCED, NEEDS_ATTENTION
+    val status: String,
     val createdAtMillis: Long,
 )
 
@@ -159,9 +164,31 @@ data class LocalProposalEntity(
     val layerCode: String,
     val fromM: Double,
     val toM: Double,
-    val status: String, // PENDING_ADMIN, APPROVED, REJECTED
+    val status: String,
     val requiresCoreApproval: Boolean,
     val createdAtMillis: Long,
+)
+
+@Entity(tableName = "local_team_messages")
+data class LocalTeamMessageEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val senderName: String,
+    val senderRole: String,
+    val body: String,
+    val roadCode: String,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "local_custom_roads")
+data class LocalCustomRoadEntity(
+    @PrimaryKey val code: String,
+    val primaryCompany: String,
+    val lengthM: Double,
+    val startM: Double,
+    val endM: Double,
+    val partsJson: String,
+    val projectId: String,
 )
 
 object LocalMappers {
@@ -198,6 +225,56 @@ object LocalMappers {
         }
     }
 
+    fun partsToJson(parts: List<RoadPart>): String {
+        val arr = JSONArray()
+        parts.forEach { p ->
+            val ptsArr = JSONArray()
+            p.points.forEach { pt ->
+                ptsArr.put(
+                    JSONObject().apply {
+                        put("lon", pt.lon)
+                        put("lat", pt.lat)
+                        put("stationM", pt.stationM)
+                    },
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("offsetM", p.offsetM)
+                    put("endM", p.endM)
+                    put("points", ptsArr)
+                },
+            )
+        }
+        return arr.toString()
+    }
+
+    fun jsonToParts(raw: String): List<RoadPart> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { idx ->
+                val obj = arr.getJSONObject(idx)
+                val ptsArr = obj.optJSONArray("points") ?: JSONArray()
+                val pts = (0 until ptsArr.length()).map { j ->
+                    val po = ptsArr.getJSONObject(j)
+                    LatLon(
+                        lon = po.optDouble("lon", 0.0),
+                        lat = po.optDouble("lat", 0.0),
+                        stationM = po.optDouble("stationM", 0.0),
+                    )
+                }
+                RoadPart(
+                    offsetM = obj.optDouble("offsetM", 0.0),
+                    endM = obj.optDouble("endM", 0.0),
+                    points = pts,
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun WirRecord.toEntity(): LocalWirEntity = LocalWirEntity(
         id = id,
         userId = userId,
@@ -227,6 +304,7 @@ object LocalMappers {
         version = version,
         updatedAtMillis = updatedAtMillis,
         syncStatus = syncStatus,
+        photoUrisCsv = photoUris.joinToString("|"),
     )
 
     fun LocalWirEntity.toDomain(): WirRecord = WirRecord(
@@ -258,6 +336,7 @@ object LocalMappers {
         version = version,
         updatedAtMillis = updatedAtMillis,
         syncStatus = syncStatus,
+        photoUris = photoUrisCsv.split('|').map { it.trim() }.filter { it.isNotEmpty() },
     )
 
     fun SoilTestRecord.toEntity(syncStatus: String = "SYNCED"): LocalSoilTestEntity =
@@ -347,4 +426,30 @@ object LocalMappers {
 
     fun CalibrationEntity.toDomain(): SandConeCalibration =
         SandConeCalibration(id, name, coneSandMassG, calibrationMoldVolCm3, sandBulkDensityGcm3, sandMassInConeG, notes)
+
+    fun TeamChatMessage.toEntity(): LocalTeamMessageEntity =
+        LocalTeamMessageEntity(id, userId, senderName, senderRole, body, roadCode, createdAtMillis)
+
+    fun LocalTeamMessageEntity.toDomain(): TeamChatMessage =
+        TeamChatMessage(id, userId, senderName, senderRole, body, roadCode, createdAtMillis)
+
+    fun RoadAxis.toCustomEntity(): LocalCustomRoadEntity = LocalCustomRoadEntity(
+        code = code,
+        primaryCompany = primaryCompany,
+        lengthM = lengthM,
+        startM = startM,
+        endM = endM,
+        partsJson = partsToJson(parts),
+        projectId = projectId,
+    )
+
+    fun LocalCustomRoadEntity.toDomain(): RoadAxis = RoadAxis(
+        code = code,
+        lengthM = lengthM,
+        startM = startM,
+        endM = endM,
+        parts = jsonToParts(partsJson),
+        primaryCompany = primaryCompany,
+        projectId = projectId,
+    )
 }

@@ -8,6 +8,7 @@ import com.example.domain.LabTestRecord
 import com.example.domain.SoilTestRecord
 import com.example.domain.UserRole
 import com.example.domain.WirRecord
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
@@ -16,19 +17,18 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 
 class FirestoreRepository(
     context: Context,
-    val auth: FirebaseAuth = FirebaseAuth.getInstance(),
+    val authOrNull: FirebaseAuth? = resolveAuth(context),
 ) {
-    val db: FirebaseFirestore = FirebaseFirestore.getInstance(
-        context.getString(R.string.firestore_database_id),
-    )
+    val dbOrNull: FirebaseFirestore? = resolveFirestore(context)
+    val isFirebaseReady: Boolean get() = authOrNull != null && dbOrNull != null
 
     private fun isVerifiedSuperAdmin(user: FirebaseUser?): Boolean {
         return user != null &&
@@ -37,6 +37,7 @@ class FirestoreRepository(
     }
 
     suspend fun ensureUserProfile(user: FirebaseUser): Result<FsUserProfile> {
+        val db = dbOrNull ?: return Result.success(fallbackProfile(user))
         val docRef = db.collection("users").document(user.uid)
         return try {
             val snap = docRef.get().await()
@@ -47,63 +48,79 @@ class FirestoreRepository(
             if (existing != null && snap.exists()) {
                 Result.success(existing)
             } else {
-                val isCreator = isVerifiedSuperAdmin(user)
-                val profile = FsUserProfile(
-                    id = user.uid,
-                    userId = user.uid,
-                    displayName = user.displayName?.take(100)?.ifBlank { null }
-                        ?: if (isCreator) AppCredits.CREATOR_AR else "مهندس ميداني",
-                    email = user.email,
-                    affiliation = if (isCreator) Affiliation.CONSULTANT_OFFICE.code else Affiliation.GUEST.code,
-                    entityName = if (isCreator) AppCredits.CONSULTANT_NAME_AR else "زائر — بانتظار التفعيل",
-                    role = if (isCreator) UserRole.SUPER_ADMIN.code else UserRole.GUEST.code,
-                    companyId = if (isCreator) "CONSULTANT" else "",
-                    active = isCreator,
-                )
+                val profile = fallbackProfile(user)
                 docRef.set(profile.toCreateMap()).await()
                 Result.success(profile)
             }
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.WRITE, "users/${user.uid}", auth)
+            handleFirestoreError(e, OperationType.WRITE, "users/${user.uid}", authOrNull)
             Result.failure(e)
         }
     }
 
-    fun observeUserProfile(uid: String): Flow<FsUserProfile?> = callbackFlow {
-        val reg = db.collection("users").document(uid).addSnapshotListener { snap, err ->
-            if (err != null) {
-                handleFirestoreError(err, OperationType.GET, "users/$uid", auth)
-                cancel(CancellationException("Firestore profile listener failed", err))
-                return@addSnapshotListener
-            }
-            val profile = snap?.toObject(
-                FsUserProfile::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-            )
-            trySend(profile)
-        }
-        awaitClose { reg.remove() }
+    private fun fallbackProfile(user: FirebaseUser): FsUserProfile {
+        val isCreator = isVerifiedSuperAdmin(user)
+        return FsUserProfile(
+            id = user.uid,
+            userId = user.uid,
+            displayName = user.displayName?.take(100)?.ifBlank { null }
+                ?: if (isCreator) AppCredits.CREATOR_AR else "مهندس ميداني",
+            email = user.email,
+            affiliation = if (isCreator) Affiliation.CONSULTANT_OFFICE.code else Affiliation.GUEST.code,
+            entityName = if (isCreator) AppCredits.CONSULTANT_NAME_AR else "زائر — بانتظار التفعيل",
+            role = if (isCreator) UserRole.SUPER_ADMIN.code else UserRole.GUEST.code,
+            companyId = if (isCreator) "CONSULTANT" else "",
+            active = isCreator,
+        )
     }
 
-    fun observeAllUsersForAdmin(): Flow<List<FsUserProfile>> = callbackFlow {
-        val reg = db.collection("users")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .addSnapshotListener { snap, err ->
-                if (err != null) {
-                    handleFirestoreError(err, OperationType.LIST, "users", auth)
-                    trySend(emptyList())
-                    return@addSnapshotListener
-                }
-                val list = snap?.documents?.mapNotNull { doc ->
-                    doc.toObject(
+    fun observeUserProfile(uid: String): Flow<FsUserProfile?> {
+        val db = dbOrNull ?: return flowOf(null)
+        return callbackFlow {
+            val reg = runCatching {
+                db.collection("users").document(uid).addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        handleFirestoreError(err, OperationType.GET, "users/$uid", authOrNull)
+                        trySend(null)
+                        return@addSnapshotListener
+                    }
+                    val profile = snap?.toObject(
                         FsUserProfile::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
                     )
-                }.orEmpty()
-                trySend(list)
-            }
-        awaitClose { reg.remove() }
+                    trySend(profile)
+                }
+            }.getOrNull()
+            if (reg == null) trySend(null)
+            awaitClose { runCatching { reg?.remove() } }
+        }
+    }
+
+    fun observeAllUsersForAdmin(): Flow<List<FsUserProfile>> {
+        val db = dbOrNull ?: return flowOf(emptyList())
+        return callbackFlow {
+            val reg = runCatching {
+                db.collection("users")
+                    .orderBy("createdAt", Query.Direction.DESCENDING)
+                    .addSnapshotListener { snap, err ->
+                        if (err != null) {
+                            handleFirestoreError(err, OperationType.LIST, "users", authOrNull)
+                            trySend(emptyList())
+                            return@addSnapshotListener
+                        }
+                        val list = snap?.documents?.mapNotNull { doc ->
+                            doc.toObject(
+                                FsUserProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                            )
+                        }.orEmpty()
+                        trySend(list)
+                    }
+            }.getOrNull()
+            if (reg == null) trySend(emptyList())
+            awaitClose { runCatching { reg?.remove() } }
+        }
     }
 
     suspend fun adminUpdateUser(
@@ -114,6 +131,7 @@ class FirestoreRepository(
         companyId: String,
         active: Boolean,
     ): Result<Unit> {
+        val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         return try {
             db.collection("users").document(targetUid).update(
                 mapOf(
@@ -128,45 +146,53 @@ class FirestoreRepository(
             Result.success(Unit)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid", auth)
+            handleFirestoreError(e, OperationType.UPDATE, "users/$targetUid", authOrNull)
             Result.failure(e)
         }
     }
 
-    fun observeWirs(user: FirebaseUser): Flow<List<WirRecord>> = callbackFlow {
-        val query: Query = if (isVerifiedSuperAdmin(user)) {
-            db.collection("wirs").orderBy("updatedAt", Query.Direction.DESCENDING)
-        } else {
-            db.collection("wirs").whereArrayContains("memberUids", user.uid)
-        }
-        val reg = query.addSnapshotListener { snap, err ->
-            if (err != null) {
-                handleFirestoreError(err, OperationType.LIST, "wirs", auth)
-                cancel(CancellationException("Firestore WIR listener failed", err))
-                return@addSnapshotListener
+    fun observeWirs(user: FirebaseUser): Flow<List<WirRecord>> {
+        val db = dbOrNull ?: return flowOf(emptyList())
+        return callbackFlow {
+            val query: Query = if (isVerifiedSuperAdmin(user)) {
+                db.collection("wirs").orderBy("updatedAt", Query.Direction.DESCENDING)
+            } else {
+                db.collection("wirs").whereArrayContains("memberUids", user.uid)
             }
-            val list = snap?.documents?.mapNotNull { doc ->
-                doc.toObject(FsWir::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?.toDomain()
-            }.orEmpty().sortedByDescending { it.updatedAtMillis }
-            trySend(list)
+            val reg = runCatching {
+                query.addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        handleFirestoreError(err, OperationType.LIST, "wirs", authOrNull)
+                        trySend(emptyList())
+                        return@addSnapshotListener
+                    }
+                    val list = snap?.documents?.mapNotNull { doc ->
+                        doc.toObject(FsWir::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.toDomain()
+                    }.orEmpty().sortedByDescending { it.updatedAtMillis }
+                    trySend(list)
+                }
+            }.getOrNull()
+            if (reg == null) trySend(emptyList())
+            awaitClose { runCatching { reg?.remove() } }
         }
-        awaitClose { reg.remove() }
     }
 
     suspend fun createWir(wir: WirRecord, uid: String): Result<Unit> {
+        val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(wir.id)
         return try {
             db.collection("wirs").document(safeId).set(FsWir.toCreateMap(wir, uid)).await()
             Result.success(Unit)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.CREATE, "wirs/$safeId", auth)
+            handleFirestoreError(e, OperationType.CREATE, "wirs/$safeId", authOrNull)
             Result.failure(e)
         }
     }
 
     suspend fun updateWir(wir: WirRecord): Result<Unit> {
+        val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(wir.id)
         return try {
             val nextVersion = wir.version + 1
@@ -176,33 +202,40 @@ class FirestoreRepository(
             Result.success(Unit)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.UPDATE, "wirs/$safeId", auth)
+            handleFirestoreError(e, OperationType.UPDATE, "wirs/$safeId", authOrNull)
             Result.failure(e)
         }
     }
 
-    fun observeSoilTests(user: FirebaseUser): Flow<List<SoilTestRecord>> = callbackFlow {
-        val query: Query = if (isVerifiedSuperAdmin(user)) {
-            db.collection("soil_tests").orderBy("createdAt", Query.Direction.DESCENDING)
-        } else {
-            db.collection("soil_tests").whereArrayContains("memberUids", user.uid)
-        }
-        val reg = query.addSnapshotListener { snap, err ->
-            if (err != null) {
-                handleFirestoreError(err, OperationType.LIST, "soil_tests", auth)
-                cancel(CancellationException("Firestore soil tests listener failed", err))
-                return@addSnapshotListener
+    fun observeSoilTests(user: FirebaseUser): Flow<List<SoilTestRecord>> {
+        val db = dbOrNull ?: return flowOf(emptyList())
+        return callbackFlow {
+            val query: Query = if (isVerifiedSuperAdmin(user)) {
+                db.collection("soil_tests").orderBy("createdAt", Query.Direction.DESCENDING)
+            } else {
+                db.collection("soil_tests").whereArrayContains("memberUids", user.uid)
             }
-            val list = snap?.documents?.mapNotNull { doc ->
-                doc.toObject(FsSoilTest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?.toDomain()
-            }.orEmpty().sortedByDescending { it.createdAtMillis }
-            trySend(list)
+            val reg = runCatching {
+                query.addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        handleFirestoreError(err, OperationType.LIST, "soil_tests", authOrNull)
+                        trySend(emptyList())
+                        return@addSnapshotListener
+                    }
+                    val list = snap?.documents?.mapNotNull { doc ->
+                        doc.toObject(FsSoilTest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.toDomain()
+                    }.orEmpty().sortedByDescending { it.createdAtMillis }
+                    trySend(list)
+                }
+            }.getOrNull()
+            if (reg == null) trySend(emptyList())
+            awaitClose { runCatching { reg?.remove() } }
         }
-        awaitClose { reg.remove() }
     }
 
     suspend fun createSoilTest(test: SoilTestRecord, uid: String): Result<Unit> {
+        val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(test.id)
         return try {
             db.collection("soil_tests").document(safeId)
@@ -211,33 +244,40 @@ class FirestoreRepository(
             Result.success(Unit)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.CREATE, "soil_tests/$safeId", auth)
+            handleFirestoreError(e, OperationType.CREATE, "soil_tests/$safeId", authOrNull)
             Result.failure(e)
         }
     }
 
-    fun observeLabTests(user: FirebaseUser): Flow<List<LabTestRecord>> = callbackFlow {
-        val query: Query = if (isVerifiedSuperAdmin(user)) {
-            db.collection("lab_tests").orderBy("createdAt", Query.Direction.DESCENDING)
-        } else {
-            db.collection("lab_tests").whereArrayContains("memberUids", user.uid)
-        }
-        val reg = query.addSnapshotListener { snap, err ->
-            if (err != null) {
-                handleFirestoreError(err, OperationType.LIST, "lab_tests", auth)
-                cancel(CancellationException("Firestore lab tests listener failed", err))
-                return@addSnapshotListener
+    fun observeLabTests(user: FirebaseUser): Flow<List<LabTestRecord>> {
+        val db = dbOrNull ?: return flowOf(emptyList())
+        return callbackFlow {
+            val query: Query = if (isVerifiedSuperAdmin(user)) {
+                db.collection("lab_tests").orderBy("createdAt", Query.Direction.DESCENDING)
+            } else {
+                db.collection("lab_tests").whereArrayContains("memberUids", user.uid)
             }
-            val list = snap?.documents?.mapNotNull { doc ->
-                doc.toObject(FsLabTest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    ?.toDomain()
-            }.orEmpty().sortedByDescending { it.createdAtMillis }
-            trySend(list)
+            val reg = runCatching {
+                query.addSnapshotListener { snap, err ->
+                    if (err != null) {
+                        handleFirestoreError(err, OperationType.LIST, "lab_tests", authOrNull)
+                        trySend(emptyList())
+                        return@addSnapshotListener
+                    }
+                    val list = snap?.documents?.mapNotNull { doc ->
+                        doc.toObject(FsLabTest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.toDomain()
+                    }.orEmpty().sortedByDescending { it.createdAtMillis }
+                    trySend(list)
+                }
+            }.getOrNull()
+            if (reg == null) trySend(emptyList())
+            awaitClose { runCatching { reg?.remove() } }
         }
-        awaitClose { reg.remove() }
     }
 
     suspend fun createLabTest(test: LabTestRecord, uid: String): Result<Unit> {
+        val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(test.id)
         return try {
             db.collection("lab_tests").document(safeId)
@@ -246,7 +286,7 @@ class FirestoreRepository(
             Result.success(Unit)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.CREATE, "lab_tests/$safeId", auth)
+            handleFirestoreError(e, OperationType.CREATE, "lab_tests/$safeId", authOrNull)
             Result.failure(e)
         }
     }
@@ -260,6 +300,7 @@ class FirestoreRepository(
         actorRole: String,
         summary: String,
     ): Result<Unit> {
+        val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(logId)
         return try {
             db.collection("audit_logs").document(safeId).set(
@@ -276,7 +317,7 @@ class FirestoreRepository(
             Result.success(Unit)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.CREATE, "audit_logs/$safeId", auth)
+            handleFirestoreError(e, OperationType.CREATE, "audit_logs/$safeId", authOrNull)
             Result.failure(e)
         }
     }
@@ -287,6 +328,19 @@ class FirestoreRepository(
     }
 
     companion object {
+        private fun resolveAuth(context: Context): FirebaseAuth? = runCatching {
+            if (FirebaseApp.getApps(context).isEmpty()) FirebaseApp.initializeApp(context)
+            if (FirebaseApp.getApps(context).isNotEmpty()) FirebaseAuth.getInstance() else null
+        }.getOrNull()
+
+        private fun resolveFirestore(context: Context): FirebaseFirestore? = runCatching {
+            if (FirebaseApp.getApps(context).isEmpty()) FirebaseApp.initializeApp(context)
+            if (FirebaseApp.getApps(context).isEmpty()) return@runCatching null
+            val dbId = runCatching { context.getString(R.string.firestore_database_id) }.getOrNull()
+            if (!dbId.isNullOrBlank()) FirebaseFirestore.getInstance(dbId)
+            else FirebaseFirestore.getInstance()
+        }.getOrNull()
+
         fun unwrapFirestoreError(cause: Throwable?): Throwable? {
             var current = cause
             while (current != null && current !is FirebaseFirestoreException) {

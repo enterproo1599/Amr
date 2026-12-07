@@ -7,6 +7,8 @@ import com.example.data.local.LocalMappers.toEntity
 import com.example.data.local.LocalProposalEntity
 import com.example.data.local.SyncOutboxEntity
 import com.example.data.remote.FirestoreRepository
+import com.example.data.local.LocalTeamMessageEntity
+import com.example.data.local.LocalMappers.toCustomEntity
 import com.example.domain.DeliverySection
 import com.example.domain.IngestionParsers
 import com.example.domain.LayerCode
@@ -219,6 +221,7 @@ class FieldActionDelegate(
         bypassPrerequisite: Boolean,
         qcName: String,
         actorRoleCode: String,
+        photoUris: List<String> = emptyList(),
     ): String {
         val id = "wir_${UUID.randomUUID().toString().take(10)}"
         val reqNo = "WIR-${roadCode.replace(" ", "")}-${System.currentTimeMillis() % 10000}"
@@ -244,6 +247,7 @@ class FieldActionDelegate(
             qcName = qcName,
             qrToken = "QR-$reqNo",
             syncStatus = "PENDING",
+            photoUris = photoUris,
         )
         dao.upsertWir(record.toEntity())
         val res = firestoreRepo.createWir(record, userId)
@@ -394,6 +398,41 @@ class FieldActionDelegate(
             }
         }
         return syncedCount
+    }
+
+    suspend fun sendTeamMessage(
+        senderName: String,
+        senderRole: String,
+        body: String,
+        roadCode: String,
+    ) {
+        val clean = body.trim().take(1000)
+        if (clean.isEmpty()) return
+        val id = "msg_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
+        dao.insertTeamMessage(
+            LocalTeamMessageEntity(
+                id = id,
+                userId = userId,
+                senderName = senderName.ifBlank { "مهندس" },
+                senderRole = senderRole,
+                body = clean,
+                roadCode = roadCode.trim().uppercase(),
+                createdAtMillis = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun saveCustomRoad(
+        road: RoadAxis,
+        actorRoleCode: String,
+    ) {
+        dao.upsertCustomRoad(road.toCustomEntity())
+        recordAudit("CAD_ROAD", road.code, "UPSERT", actorRoleCode, "${road.code} (${road.startM.toInt()} -> ${road.endM.toInt()} م)")
+    }
+
+    suspend fun deleteCustomRoad(code: String, actorRoleCode: String) {
+        dao.deleteCustomRoad(code)
+        recordAudit("CAD_ROAD", code, "DELETE", actorRoleCode, "حذف المحور المخصص $code")
     }
 
     suspend fun enqueueOutbox(

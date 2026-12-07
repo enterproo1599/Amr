@@ -18,9 +18,9 @@ fun handleFirestoreError(
     error: Throwable,
     operationType: OperationType,
     path: String?,
-    auth: FirebaseAuth,
+    auth: FirebaseAuth?,
 ) {
-    val user = auth.currentUser
+    val user = runCatching { auth?.currentUser }.getOrNull()
     val providers = JSONArray()
     user?.providerData?.forEach { info ->
         providers.put(
