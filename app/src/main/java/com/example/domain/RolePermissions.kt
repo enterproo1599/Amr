@@ -8,14 +8,14 @@ import com.example.data.remote.FsUserProfile
  */
 object RolePermissions {
 
-    fun effectiveRole(profile: FsUserProfile?, isVerifiedCreatorEmail: Boolean): UserRole {
-        if (isVerifiedCreatorEmail) return UserRole.SUPER_ADMIN
+    fun effectiveRole(profile: FsUserProfile?, isSuperAdminOverride: Boolean = false): UserRole {
+        if (isSuperAdminOverride) return UserRole.SUPER_ADMIN
         if (profile == null || !profile.active) return UserRole.GUEST
         return UserRole.fromCode(profile.role)
     }
 
-    fun isPendingActivation(profile: FsUserProfile?, isVerifiedCreatorEmail: Boolean): Boolean {
-        if (isVerifiedCreatorEmail) return false
+    fun isPendingActivation(profile: FsUserProfile?, isSuperAdminOverride: Boolean = false): Boolean {
+        if (isSuperAdminOverride) return false
         return profile == null || !profile.active || UserRole.fromCode(profile.role) == UserRole.GUEST
     }
 

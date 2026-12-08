@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,20 +17,27 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,14 +53,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.prefs.AppPreferences
 import com.example.data.remote.FsUserProfile
+import com.example.domain.AccessCodeEntry
 import com.example.domain.Affiliation
 import com.example.domain.AppLanguage
 import com.example.domain.AppThemeMode
@@ -70,7 +83,7 @@ fun SettingsAndAdminTab(
     preferences: AppPreferences,
     userProfile: FsUserProfile?,
     userRole: UserRole,
-    allUsers: List<FsUserProfile>,
+    accessCodes: List<AccessCodeEntry> = emptyList(),
     isAr: Boolean,
     onSetTheme: (AppThemeMode) -> Unit,
     onSetUxMode: (UxMode) -> Unit,
@@ -87,15 +100,22 @@ fun SettingsAndAdminTab(
     onSetTelegramGroupUrl: (String) -> Unit = {},
     onSetHiddenTabsCsv: (String) -> Unit = {},
     onSetAiEnabled: (Boolean) -> Unit,
-    onAdminUpdateUser: (String, UserRole, Affiliation, String, String, Boolean) -> Unit,
+    onSwitchAccessCode: (String) -> Unit = {},
+    onAddOrUpdateAccessCode: (AccessCodeEntry) -> Unit = {},
+    onToggleAccessCodeActive: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteAccessCode: (String) -> Unit = {},
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
     val visualConfig = LocalAlRifVisualConfig.current
     var showStyleguide by remember { mutableStateOf(false) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
+    var showAddCodeDialog by remember { mutableStateOf(false) }
     var titleDraft by remember(preferences.appTitleOverride) { mutableStateOf(preferences.appTitleOverride) }
     var telegramDraft by remember(preferences.telegramGroupUrl) { mutableStateOf(preferences.telegramGroupUrl) }
+    var switchCodeDraft by remember { mutableStateOf("") }
 
     val logoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia(),
@@ -114,6 +134,51 @@ fun SettingsAndAdminTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = visualConfig.cardBorder()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.VpnKey, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text(
+                            text = if (isAr) "كود الدخول الحالي وتبديل الصلاحية" else "Active Code & Switch Role",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = if (isAr) {
+                            "الحساب النشط: ${userProfile?.displayName ?: "مهندس"} (${userRole.arName}) • الكود: ${userProfile?.email ?: "—"}"
+                        } else {
+                            "Active: ${userProfile?.displayName ?: "Engineer"} (${userRole.enName}) • Code: ${userProfile?.email ?: "—"}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = switchCodeDraft,
+                        onValueChange = { switchCodeDraft = it },
+                        label = { Text(if (isAr) "أدخل كود دخول جديد للتبديل" else "Enter another Access Code") },
+                        placeholder = { Text("AMR-2026 / CONS-2026 / KH-2026") },
+                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        modifier = Modifier.fillMaxWidth().testTag("in_app_switch_code_input"),
+                    )
+                    Button(
+                        onClick = {
+                            if (switchCodeDraft.isNotBlank()) {
+                                onSwitchAccessCode(switchCodeDraft)
+                                switchCodeDraft = ""
+                            }
+                        },
+                        enabled = switchCodeDraft.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("in_app_switch_code_btn"),
+                    ) {
+                        Text(if (isAr) "تفعيل الكود الآن" else "Switch with Code")
+                    }
+                }
+            }
+        }
+
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = visualConfig.cardBorder()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -209,14 +274,29 @@ fun SettingsAndAdminTab(
             }
         }
 
-        if (userRole == UserRole.SUPER_ADMIN || userProfile?.role == UserRole.SUPER_ADMIN.code || allUsers.isNotEmpty()) {
+        if (userRole == UserRole.SUPER_ADMIN) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = visualConfig.cardBorder()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text("إدارة النظام والمستخدمين (${allUsers.size})", fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text(if (isAr) "إدارة النظام وأكواد الدخول (${accessCodes.size})" else "Admin & Access Codes (${accessCodes.size})", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { showAddCodeDialog = true },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("admin_add_code_btn"),
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isAr) "كود جديد" else "New Code")
+                            }
                         }
+
                         OutlinedTextField(
                             value = titleDraft,
                             onValueChange = { titleDraft = it },
@@ -296,7 +376,11 @@ fun SettingsAndAdminTab(
                             }
                         }
 
-                        allUsers.forEach { u ->
+                        Text(
+                            text = if (isAr) "أكواد الدخول الجاهزة والمخصصة:" else "Registered Access Codes:",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        accessCodes.forEach { entry ->
                             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
@@ -304,16 +388,36 @@ fun SettingsAndAdminTab(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("${u.displayName} (${u.email ?: u.userId})", fontWeight = FontWeight.Bold)
-                                        Text("${u.role} • ${u.entityName}", style = MaterialTheme.typography.labelSmall)
+                                        Text(
+                                            text = "${entry.code} — ${entry.displayName}",
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "${entry.role.arName} • ${entry.entityName}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
-                                    Switch(
-                                        checked = u.active,
-                                        onCheckedChange = { nextActive ->
-                                            val nextRole = if (nextActive && u.role == UserRole.GUEST.code) UserRole.CONTRACTOR else UserRole.fromCode(u.role)
-                                            onAdminUpdateUser(u.userId, nextRole, Affiliation.fromCode(u.affiliation), u.entityName, u.companyId.ifBlank { "الخليج" }, nextActive)
-                                        },
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(entry.code))
+                                                Toast.makeText(context, "تم نسخ الكود ${entry.code}", Toast.LENGTH_SHORT).show()
+                                            },
+                                        ) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = "نسخ الكود")
+                                        }
+                                        Switch(
+                                            checked = entry.active,
+                                            onCheckedChange = { onToggleAccessCodeActive(entry.code, it) },
+                                        )
+                                        if (!entry.builtIn || entry.role != UserRole.SUPER_ADMIN) {
+                                            IconButton(onClick = { onDeleteAccessCode(entry.code) }) {
+                                                Icon(Icons.Filled.DeleteOutline, contentDescription = "حذف الكود")
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -341,6 +445,17 @@ fun SettingsAndAdminTab(
 
     if (showStyleguide) {
         StyleguideDialog(language = preferences.language, onDismiss = { showStyleguide = false })
+    }
+
+    if (showAddCodeDialog) {
+        AddAccessCodeDialog(
+            isAr = isAr,
+            onDismiss = { showAddCodeDialog = false },
+            onSave = { newEntry ->
+                onAddOrUpdateAccessCode(newEntry)
+                showAddCodeDialog = false
+            },
+        )
     }
 
     if (showPinSetupDialog) {
@@ -385,4 +500,108 @@ fun SettingsAndAdminTab(
             },
         )
     }
+}
+
+@Composable
+private fun AddAccessCodeDialog(
+    isAr: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (AccessCodeEntry) -> Unit,
+) {
+    var code by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(UserRole.CONTRACTOR) }
+    var selectedCompany by remember { mutableStateOf("الخليج") }
+    val companies = listOf("الخليج", "الأندلس", "الفرماوي", "فادماك", "الفتح", "سيفن ستار", "العلا", "جمعة بدر")
+    val roles = listOf(
+        UserRole.CONTRACTOR,
+        UserRole.CONSULTANT_ENGINEER,
+        UserRole.SURVEY_CONSULTANT,
+        UserRole.OWNER_ENGINEER,
+        UserRole.SUPER_ADMIN,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isAr) "إنشاء كود دخول جديد" else "Create New Access Code") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = code,
+                    onValueChange = { code = it },
+                    label = { Text(if (isAr) "الكود (مثال: ENG-101)" else "Access Code") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text(if (isAr) "اسم المهندس أو الصفة" else "Engineer / Role Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(if (isAr) "الصلاحية:" else "Role:", style = MaterialTheme.typography.labelLarge)
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    roles.forEach { role ->
+                        FilterChip(
+                            selected = selectedRole == role,
+                            onClick = { selectedRole = role },
+                            label = { Text(if (isAr) role.arName else role.enName) },
+                        )
+                    }
+                }
+                if (selectedRole == UserRole.CONTRACTOR) {
+                    Text(if (isAr) "الشركة:" else "Company:", style = MaterialTheme.typography.labelLarge)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        companies.forEach { comp ->
+                            FilterChip(
+                                selected = selectedCompany == comp,
+                                onClick = { selectedCompany = comp },
+                                label = { Text(comp) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val aff = when (selectedRole) {
+                        UserRole.CONTRACTOR -> Affiliation.CONTRACTOR_COMPANY
+                        UserRole.OWNER_ENGINEER -> Affiliation.OWNER_ENTITY
+                        else -> Affiliation.CONSULTANT_OFFICE
+                    }
+                    val entity = when (selectedRole) {
+                        UserRole.CONTRACTOR -> "شركة $selectedCompany"
+                        UserRole.OWNER_ENGINEER -> "شركة تنمية الريف المصري الجديد"
+                        else -> "مكتب أ.د/ حسن مهدي للاستشارات"
+                    }
+                    val compId = when (selectedRole) {
+                        UserRole.CONTRACTOR -> selectedCompany
+                        UserRole.OWNER_ENGINEER -> "OWNER"
+                        else -> "CONSULTANT"
+                    }
+                    onSave(
+                        AccessCodeEntry(
+                            code = code,
+                            displayName = displayName.ifBlank { selectedRole.arName },
+                            role = selectedRole,
+                            affiliation = aff,
+                            entityName = entity,
+                            companyId = compId,
+                            active = true,
+                            builtIn = false,
+                        ),
+                    )
+                },
+                enabled = code.trim().length >= 3,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(if (isAr) "حفظ الكود" else "Save Code") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(if (isAr) "إلغاء" else "Cancel") }
+        },
+    )
 }

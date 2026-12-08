@@ -183,7 +183,7 @@ fun PinLockOverlayScreen(
                 onClick = onFallbackReauthenticate,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("pin_forgot_reauth_btn"),
             ) {
-                Text(if (isAr) "نسيت الرمز؟ تسجيل الدخول بحساب جوجل" else "Forgot PIN? Re-authenticate with Google")
+                Text(if (isAr) "نسيت الرمز؟ العودة لشاشة الأكواد" else "Forgot PIN? Return to Access Code Login")
             }
         }
     }

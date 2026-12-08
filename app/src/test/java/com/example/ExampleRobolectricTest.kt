@@ -41,17 +41,18 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `auth screen renders google sign in button and mandatory credit footer`() {
+    fun `auth screen renders access code sign in button and mandatory credit footer`() {
         composeTestRule.setContent {
             AlRifAlMasryTheme(themeMode = AppThemeMode.DAY, language = AppLanguage.AR) {
                 AuthGateScreen(
                     authState = AuthUiState.SignedOut,
                     language = AppLanguage.AR,
-                    onSignInClick = {},
+                    onSignInWithCode = { _, _ -> },
                 )
             }
         }
-        composeTestRule.onNodeWithTag("google_signin_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("access_code_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("code_signin_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("credit_footer_card").performScrollTo().assertIsDisplayed()
     }
 }

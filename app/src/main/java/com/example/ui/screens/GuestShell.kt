@@ -501,7 +501,7 @@ private fun GuestAboutAndPrefsTab(
             ) {
                 Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (isAr) "تسجيل الدخول بحساب جوجل" else "Sign In with Google")
+                Text(if (isAr) "الدخول بكود الصلاحية" else "Sign In with Access Code")
             }
         }
 

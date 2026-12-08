@@ -94,7 +94,7 @@ fun MoreHubScreen(
     preferences: AppPreferences,
     userProfile: FsUserProfile?,
     userRole: UserRole,
-    allUsers: List<FsUserProfile>,
+    accessCodes: List<com.example.domain.AccessCodeEntry> = emptyList(),
     outbox: List<SyncOutboxEntity>,
     auditLogs: List<LocalAuditLogEntity>,
     sharedInboxText: String,
@@ -127,7 +127,10 @@ fun MoreHubScreen(
     onSetTelegramGroupUrl: (String) -> Unit = {},
     onSetHiddenTabsCsv: (String) -> Unit = {},
     onSetAiEnabled: (Boolean) -> Unit,
-    onAdminUpdateUser: (String, UserRole, Affiliation, String, String, Boolean) -> Unit,
+    onSwitchAccessCode: (String) -> Unit = {},
+    onAddOrUpdateAccessCode: (com.example.domain.AccessCodeEntry) -> Unit = {},
+    onToggleAccessCodeActive: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteAccessCode: (String) -> Unit = {},
     onSignOut: () -> Unit,
 ) {
     val isAr = preferences.language == AppLanguage.AR
@@ -192,7 +195,7 @@ fun MoreHubScreen(
                 preferences = preferences,
                 userProfile = userProfile,
                 userRole = userRole,
-                allUsers = allUsers,
+                accessCodes = accessCodes,
                 isAr = isAr,
                 onSetTheme = onSetTheme,
                 onSetUxMode = onSetUxMode,
@@ -209,7 +212,10 @@ fun MoreHubScreen(
                 onSetTelegramGroupUrl = onSetTelegramGroupUrl,
                 onSetHiddenTabsCsv = onSetHiddenTabsCsv,
                 onSetAiEnabled = onSetAiEnabled,
-                onAdminUpdateUser = onAdminUpdateUser,
+                onSwitchAccessCode = onSwitchAccessCode,
+                onAddOrUpdateAccessCode = onAddOrUpdateAccessCode,
+                onToggleAccessCodeActive = onToggleAccessCodeActive,
+                onDeleteAccessCode = onDeleteAccessCode,
                 onSignOut = onSignOut,
             )
         }

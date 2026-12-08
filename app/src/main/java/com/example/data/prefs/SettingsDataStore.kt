@@ -10,14 +10,22 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AccessCodeDefaults
+import com.example.domain.AccessCodeEntry
+import com.example.domain.Affiliation
 import com.example.domain.AppLanguage
+import com.example.domain.AppSession
 import com.example.domain.AppThemeMode
 import com.example.domain.DigitDisplayMode
 import com.example.domain.ProjectConstants
+import com.example.domain.UserRole
 import com.example.domain.UxMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -41,6 +49,8 @@ data class AppPreferences(
     val hiddenTabsCsv: String = "",
     val pinLockHash: String = "",
     val pinLockSalt: String = "",
+    val activeSessionJson: String = "",
+    val accessCodesJson: String = "",
     val aiCopilotEnabled: Boolean = false,
     val enforceLayerPrerequisite: Boolean = true,
     val activeProjectId: String = "P1_154KM",
@@ -49,6 +59,10 @@ data class AppPreferences(
     val isPinLockEnabled: Boolean get() = pinLockHash.isNotBlank() && pinLockSalt.isNotBlank()
     val hiddenTabsSet: Set<String>
         get() = hiddenTabsCsv.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    val accessCodes: List<AccessCodeEntry>
+        get() = SettingsRepository.decodeAccessCodes(accessCodesJson)
+    val activeSession: AppSession?
+        get() = SettingsRepository.decodeSession(activeSessionJson)
 }
 
 class SettingsRepository(private val context: Context) {
@@ -69,6 +83,8 @@ class SettingsRepository(private val context: Context) {
         val HIDDEN_TABS_CSV = stringPreferencesKey("hidden_tabs_csv")
         val PIN_HASH = stringPreferencesKey("pin_lock_hash")
         val PIN_SALT = stringPreferencesKey("pin_lock_salt")
+        val ACTIVE_SESSION_JSON = stringPreferencesKey("active_session_json")
+        val ACCESS_CODES_JSON = stringPreferencesKey("access_codes_json")
         val AI_COPILOT = booleanPreferencesKey("ai_copilot_enabled")
         val ENFORCE_PREREQ = booleanPreferencesKey("enforce_prereq")
         val ACTIVE_PROJECT = stringPreferencesKey("active_project_id")
@@ -103,6 +119,8 @@ class SettingsRepository(private val context: Context) {
                 hiddenTabsCsv = p[Keys.HIDDEN_TABS_CSV].orEmpty(),
                 pinLockHash = p[Keys.PIN_HASH].orEmpty(),
                 pinLockSalt = p[Keys.PIN_SALT].orEmpty(),
+                activeSessionJson = p[Keys.ACTIVE_SESSION_JSON].orEmpty(),
+                accessCodesJson = p[Keys.ACCESS_CODES_JSON].orEmpty(),
                 aiCopilotEnabled = p[Keys.AI_COPILOT] ?: false,
                 enforceLayerPrerequisite = p[Keys.ENFORCE_PREREQ] ?: true,
                 activeProjectId = p[Keys.ACTIVE_PROJECT] ?: "P1_154KM",
@@ -114,6 +132,20 @@ class SettingsRepository(private val context: Context) {
                 ),
             )
         }
+
+    suspend fun currentPreferences(): AppPreferences = preferences.first()
+
+    suspend fun saveActiveSession(session: AppSession?) = safeEdit {
+        if (session == null) {
+            it.remove(Keys.ACTIVE_SESSION_JSON)
+        } else {
+            it[Keys.ACTIVE_SESSION_JSON] = encodeSession(session)
+        }
+    }
+
+    suspend fun saveAccessCodes(codes: List<AccessCodeEntry>) = safeEdit {
+        it[Keys.ACCESS_CODES_JSON] = encodeAccessCodes(codes)
+    }
 
     suspend fun setThemeMode(mode: AppThemeMode) = safeEdit { it[Keys.THEME] = mode.code }
     suspend fun setUxMode(mode: UxMode) = safeEdit { it[Keys.UX_MODE] = mode.code }
@@ -177,6 +209,80 @@ class SettingsRepository(private val context: Context) {
         fun verifyPin(pin: String, salt: String, expectedHash: String): Boolean {
             if (salt.isBlank() || expectedHash.isBlank() || pin.length < 4) return false
             return hashPin(pin, salt) == expectedHash
+        }
+
+        fun encodeSession(session: AppSession): String = JSONObject().apply {
+            put("uid", session.uid)
+            put("accessCode", session.accessCode)
+            put("displayName", session.displayName)
+            put("role", session.role.code)
+            put("affiliation", session.affiliation.code)
+            put("entityName", session.entityName)
+            put("companyId", session.companyId)
+        }.toString()
+
+        fun decodeSession(json: String): AppSession? {
+            if (json.isBlank()) return null
+            return runCatching {
+                val obj = JSONObject(json)
+                val uid = obj.optString("uid")
+                val code = obj.optString("accessCode")
+                if (uid.isBlank() || code.isBlank()) return null
+                AppSession(
+                    uid = uid,
+                    accessCode = code,
+                    displayName = obj.optString("displayName", "مهندس المشروع"),
+                    role = UserRole.fromCode(obj.optString("role")),
+                    affiliation = Affiliation.fromCode(obj.optString("affiliation")),
+                    entityName = obj.optString("entityName"),
+                    companyId = obj.optString("companyId"),
+                )
+            }.getOrNull()
+        }
+
+        fun encodeAccessCodes(list: List<AccessCodeEntry>): String {
+            val arr = JSONArray()
+            list.forEach { entry ->
+                arr.put(
+                    JSONObject().apply {
+                        put("code", AccessCodeDefaults.normalizeCode(entry.code))
+                        put("displayName", entry.displayName)
+                        put("role", entry.role.code)
+                        put("affiliation", entry.affiliation.code)
+                        put("entityName", entry.entityName)
+                        put("companyId", entry.companyId)
+                        put("active", entry.active)
+                        put("builtIn", entry.builtIn)
+                    },
+                )
+            }
+            return arr.toString()
+        }
+
+        fun decodeAccessCodes(json: String): List<AccessCodeEntry> {
+            if (json.isBlank()) return AccessCodeDefaults.defaultEntries
+            return runCatching {
+                val arr = JSONArray(json)
+                val out = ArrayList<AccessCodeEntry>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val code = AccessCodeDefaults.normalizeCode(o.optString("code"))
+                    if (code.isBlank()) continue
+                    out.add(
+                        AccessCodeEntry(
+                            code = code,
+                            displayName = o.optString("displayName", code),
+                            role = UserRole.fromCode(o.optString("role")),
+                            affiliation = Affiliation.fromCode(o.optString("affiliation")),
+                            entityName = o.optString("entityName"),
+                            companyId = o.optString("companyId"),
+                            active = o.optBoolean("active", true),
+                            builtIn = o.optBoolean("builtIn", false),
+                        ),
+                    )
+                }
+                out.ifEmpty { AccessCodeDefaults.defaultEntries }
+            }.getOrDefault(AccessCodeDefaults.defaultEntries)
         }
     }
 }

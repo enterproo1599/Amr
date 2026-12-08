@@ -1,21 +1,22 @@
 Al-Rif Al-Masry (الريف المصرى) — Verified Debug APK Info
 Application ID: com.aistudio.alrifalmasry.krmxvp
+Authentication Mode: Offline Access Codes (Gmail / Google Sign-In removed)
 Build Command: gradle :app:testDebugUnitTest :app:assembleDebug
 
 Copies Stored in Project:
 1. app-debug.apk
-   Size (bytes): 31904200
-   SHA-256: 9206d5e9c7fa13ed5fe004f2e2377214871ada4e00f84b5b6b212afcae69e95e
+   Size (bytes): 31470527
+   SHA-256: 8b118d867a734d6c13128341de9769f373cb29e93af8e691082d9b48a691bfe9
 
 2. app/app-debug.apk
-   Size (bytes): 31904200
-   SHA-256: 9206d5e9c7fa13ed5fe004f2e2377214871ada4e00f84b5b6b212afcae69e95e
+   Size (bytes): 31470527
+   SHA-256: 8b118d867a734d6c13128341de9769f373cb29e93af8e691082d9b48a691bfe9
 
 3. docs/evidence/build/app-debug.apk
-   Size (bytes): 31904200
-   SHA-256: 9206d5e9c7fa13ed5fe004f2e2377214871ada4e00f84b5b6b212afcae69e95e
+   Size (bytes): 31470527
+   SHA-256: 8b118d867a734d6c13128341de9769f373cb29e93af8e691082d9b48a691bfe9
 
 Source Gradle Output:
 4. app/build/outputs/apk/debug/app-debug.apk
-   Size (bytes): 31904200
-   SHA-256: 9206d5e9c7fa13ed5fe004f2e2377214871ada4e00f84b5b6b212afcae69e95e
+   Size (bytes): 31470527
+   SHA-256: 8b118d867a734d6c13128341de9769f373cb29e93af8e691082d9b48a691bfe9

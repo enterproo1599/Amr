@@ -16,9 +16,12 @@ import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.SettingsRepository
 import com.example.data.remote.FirestoreRepository
 import com.example.data.remote.FsUserProfile
+import com.example.domain.AccessCodeDefaults
+import com.example.domain.AccessCodeEntry
 import com.example.domain.Affiliation
 import com.example.domain.AppCredits
 import com.example.domain.AppLanguage
+import com.example.domain.AppSession
 import com.example.domain.AppThemeMode
 import com.example.domain.CompletenessCheckItem
 import com.example.domain.DeliverySection
@@ -46,12 +49,10 @@ import com.example.domain.TeamChatMessage
 import com.example.domain.UserRole
 import com.example.domain.UxMode
 import com.example.domain.WirEngine
-import com.example.domain.WirOutcome
 import com.example.domain.WirRecord
 import com.example.domain.WirSegment
 import com.example.domain.WirStatus
 import com.example.domain.WirValidationResult
-import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -63,18 +64,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
 
 class MainViewModel(
     application: Application,
-    val user: FirebaseUser,
+    val session: AppSession,
     private val firestoreRepo: FirestoreRepository,
     private val settingsRepo: SettingsRepository,
     private val aiRepo: AiCopilotRepository = AiCopilotRepository(),
 ) : AndroidViewModel(application) {
 
     private val dao = AppDatabase.getInstance(application).appDao()
-    private val actions = FieldActionDelegate(user.uid, dao, firestoreRepo, aiRepo)
+    private val actions = FieldActionDelegate(session.uid, dao, firestoreRepo, aiRepo)
 
     private val _groundTruth = MutableStateFlow<GroundTruthBundle?>(null)
     val groundTruth: StateFlow<GroundTruthBundle?> = _groundTruth.asStateFlow()
@@ -86,7 +86,6 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val allRoads: StateFlow<List<RoadAxis>> = combine(_groundTruth, _extraRoads, savedCustomRoads) { gt, extra, custom ->
-        // Put savedCustomRoads last in map so user/admin CAD overrides win cleanly
         val merged = linkedMapOf<String, RoadAxis>()
         gt?.roads.orEmpty().forEach { merged[it.code] = it }
         extra.forEach { merged[it.code] = it }
@@ -97,23 +96,24 @@ class MainViewModel(
     val preferences: StateFlow<AppPreferences> = settingsRepo.preferences
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppPreferences())
 
-    val userProfile: StateFlow<FsUserProfile?> = firestoreRepo.observeUserProfile(user.uid)
-        .catch { emit(null) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val accessCodes: StateFlow<List<AccessCodeEntry>> = preferences
+        .map { it.accessCodes }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AccessCodeDefaults.defaultEntries)
 
-    private val isCreatorEmail: Boolean =
-        user.isEmailVerified && user.email.equals(AppCredits.SUPER_ADMIN_EMAIL, ignoreCase = true)
+    val userProfile: StateFlow<FsUserProfile?> = firestoreRepo.observeUserProfile(session)
+        .catch { emit(firestoreRepo.sessionToProfile(session)) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, firestoreRepo.sessionToProfile(session))
 
     val userRole: StateFlow<UserRole> = userProfile
-        .map { RolePermissions.effectiveRole(it, isCreatorEmail) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, if (isCreatorEmail) UserRole.SUPER_ADMIN else UserRole.GUEST)
+        .map { RolePermissions.effectiveRole(it, session.isSuperAdmin) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, session.role)
 
     val isPendingActivation: StateFlow<Boolean> = userProfile
-        .map { RolePermissions.isPendingActivation(it, isCreatorEmail) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, !isCreatorEmail)
+        .map { RolePermissions.isPendingActivation(it, session.isSuperAdmin) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, session.role == UserRole.GUEST)
 
     val allUsersForAdmin: StateFlow<List<FsUserProfile>> =
-        if (isCreatorEmail) {
+        if (session.isSuperAdmin) {
             firestoreRepo.observeAllUsersForAdmin()
                 .catch { emit(emptyList()) }
                 .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -126,7 +126,7 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val roleFilteredWirs: StateFlow<List<WirRecord>> = combine(wirs, userRole, userProfile) { list, role, profile ->
-        RolePermissions.filterWirsForRole(list, role, profile?.companyId.orEmpty())
+        RolePermissions.filterWirsForRole(list, role, profile?.companyId ?: session.companyId)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val soilTests: StateFlow<List<SoilTestRecord>> = dao.observeSoilTests()
@@ -134,7 +134,7 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val roleFilteredSoilTests: StateFlow<List<SoilTestRecord>> = combine(soilTests, userRole, userProfile) { list, role, profile ->
-        RolePermissions.filterSoilTestsForRole(list, role, profile?.companyId.orEmpty())
+        RolePermissions.filterSoilTestsForRole(list, role, profile?.companyId ?: session.companyId)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val labTests: StateFlow<List<LabTestRecord>> = dao.observeLabTests()
@@ -230,8 +230,8 @@ class MainViewModel(
             if (labTests.value.isEmpty()) {
                 val defaultLab = LabTestRecord(
                     id = "lab_seed_g1",
-                    userId = user.uid,
-                    memberUids = listOf(user.uid),
+                    userId = session.uid,
+                    memberUids = listOf(session.uid),
                     testNo = "PROCTOR-G1-01",
                     materialName = "تربة زلطية — محجر غرب المنيا",
                     layerCode = LayerCode.G1.code,
@@ -244,8 +244,9 @@ class MainViewModel(
     }
 
     private fun observeRemoteStreams() {
+        if (!firestoreRepo.isFirebaseReady) return
         viewModelScope.launch {
-            firestoreRepo.observeWirs(user)
+            firestoreRepo.observeWirs(session.uid, session.isSuperAdmin)
                 .catch { /* keep local cache active offline */ }
                 .collect { remoteList ->
                     if (remoteList.isNotEmpty()) {
@@ -254,7 +255,7 @@ class MainViewModel(
                 }
         }
         viewModelScope.launch {
-            firestoreRepo.observeSoilTests(user)
+            firestoreRepo.observeSoilTests(session.uid, session.isSuperAdmin)
                 .catch { /* offline fallback */ }
                 .collect { remoteList ->
                     if (remoteList.isNotEmpty()) {
@@ -263,7 +264,7 @@ class MainViewModel(
                 }
         }
         viewModelScope.launch {
-            firestoreRepo.observeLabTests(user)
+            firestoreRepo.observeLabTests(session.uid, session.isSuperAdmin)
                 .catch { /* offline fallback */ }
                 .collect { remoteList ->
                     if (remoteList.isNotEmpty()) {
@@ -352,8 +353,8 @@ class MainViewModel(
     fun submitVoiceProposal(transcript: String) {
         if (transcript.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val author = userProfile.value?.displayName ?: user.displayName ?: "مهندس"
-            val company = userProfile.value?.companyId?.ifBlank { "الخليج" } ?: "الخليج"
+            val author = userProfile.value?.displayName ?: session.displayName
+            val company = (userProfile.value?.companyId ?: session.companyId).ifBlank { "الخليج" }
             val entity = actions.submitVoiceProposal(
                 transcript = transcript,
                 authorName = author,
@@ -392,11 +393,11 @@ class MainViewModel(
     ): WirValidationResult {
         val candidate = WirRecord(
             id = "preview_draft",
-            userId = user.uid,
-            memberUids = listOf(user.uid),
+            userId = session.uid,
+            memberUids = listOf(session.uid),
             reqNo = "PREVIEW",
             projectId = preferences.value.activeProjectId,
-            companyId = userProfile.value?.companyId?.ifBlank { "الخليج" } ?: "الخليج",
+            companyId = (userProfile.value?.companyId ?: session.companyId).ifBlank { "الخليج" },
             roadCode = roadCode,
             element = side,
             layerCode = layer,
@@ -429,11 +430,11 @@ class MainViewModel(
         photoUris: List<String> = emptyList(),
     ) {
         if (!RolePermissions.canCreateOrSubmitWir(userRole.value)) {
-            _statusBanner.value = "صلاحيتك الحالية للعرض فقط — تواصل مع مدير النظام للتفعيل"
+            _statusBanner.value = "صلاحيتك الحالية للعرض فقط — أدخل كود مهندس أو استشاري للتعديل"
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val qcName = userProfile.value?.displayName ?: user.displayName ?: "مهندس جودة"
+            val qcName = userProfile.value?.displayName ?: session.displayName
             _statusBanner.value = actions.createAndSubmitWir(
                 preferences.value.activeProjectId, roadCode, company, layer, side, fromM, toM,
                 depthM, widthM, description, submitImmediately, supersedesWirId, attemptNo, bypassPrerequisite, qcName, actorRoleCode(), photoUris,
@@ -452,7 +453,7 @@ class MainViewModel(
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val qaName = userProfile.value?.displayName ?: AppCredits.CREATOR_AR
+            val qaName = userProfile.value?.displayName ?: session.displayName
             val outcomeAr = actions.decideWirWithSegments(wir, segments, surveyComments, consultantComments, qaName, actorRoleCode())
             _statusBanner.value = "تم اعتماد قرار الفحص: $outcomeAr"
         }
@@ -503,7 +504,11 @@ class MainViewModel(
     fun flushOutbox() {
         viewModelScope.launch(Dispatchers.IO) {
             val syncedCount = actions.flushOutbox(wirs.value, soilTests.value)
-            _statusBanner.value = "تمت مزامنة $syncedCount عنصر من قائمة الانتظار"
+            _statusBanner.value = if (syncedCount > 0) {
+                "تمت مزامنة $syncedCount عنصر بنجاح"
+            } else {
+                "جميع السجلات محفوظة محلياً على الجهاز بأمان"
+            }
         }
     }
 
@@ -513,6 +518,61 @@ class MainViewModel(
         if (snap != null) {
             _selectedRoadCode.value = snap.roadCode
             _statusBanner.value = "موقعك: ${snap.roadCode} محطة ${StationUtils.formatStation(snap.stationM)} (بعد ${snap.offsetM.toInt()} م)"
+        }
+    }
+
+    fun addOrUpdateAccessCode(entry: AccessCodeEntry) {
+        if (!RolePermissions.canManageUsersAndSettings(userRole.value)) return
+        val normCode = AccessCodeDefaults.normalizeCode(entry.code)
+        if (normCode.length < 3) {
+            _statusBanner.value = "يجب أن لا يقل الكود عن 3 أحرف أو أرقام"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = accessCodes.value.toMutableList()
+            val cleanEntry = entry.copy(code = normCode)
+            val idx = current.indexOfFirst { AccessCodeDefaults.normalizeCode(it.code) == normCode }
+            if (idx >= 0) current[idx] = cleanEntry else current.add(0, cleanEntry)
+            settingsRepo.saveAccessCodes(current)
+            actions.recordAudit("ACCESS_CODE", normCode, "UPSERT", actorRoleCode(), "حفظ كود الدخول $normCode (${cleanEntry.role.arName})")
+            _statusBanner.value = "تم حفظ كود الدخول $normCode بنجاح"
+        }
+    }
+
+    fun toggleAccessCodeActive(code: String, active: Boolean) {
+        if (!RolePermissions.canManageUsersAndSettings(userRole.value)) return
+        val norm = AccessCodeDefaults.normalizeCode(code)
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = accessCodes.value
+            if (!active) {
+                val activeAdmins = current.count { it.role == UserRole.SUPER_ADMIN && it.active && AccessCodeDefaults.normalizeCode(it.code) != norm }
+                val targetIsAdmin = current.any { AccessCodeDefaults.normalizeCode(it.code) == norm && it.role == UserRole.SUPER_ADMIN }
+                if (targetIsAdmin && activeAdmins == 0) {
+                    _statusBanner.value = "لا يمكن إيقاف كود المدير الأعلى الوحيد النشط"
+                    return@launch
+                }
+            }
+            val updated = current.map {
+                if (AccessCodeDefaults.normalizeCode(it.code) == norm) it.copy(active = active) else it
+            }
+            settingsRepo.saveAccessCodes(updated)
+            _statusBanner.value = if (active) "تم تفعيل الكود $norm" else "تم إيقاف الكود $norm"
+        }
+    }
+
+    fun deleteAccessCode(code: String) {
+        if (!RolePermissions.canManageUsersAndSettings(userRole.value)) return
+        val norm = AccessCodeDefaults.normalizeCode(code)
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = accessCodes.value
+            val target = current.firstOrNull { AccessCodeDefaults.normalizeCode(it.code) == norm }
+            if (target?.role == UserRole.SUPER_ADMIN && current.count { it.role == UserRole.SUPER_ADMIN && it.active } <= 1) {
+                _statusBanner.value = "لا يمكن حذف كود المدير الأعلى الوحيد"
+                return@launch
+            }
+            val updated = current.filterNot { AccessCodeDefaults.normalizeCode(it.code) == norm }
+            settingsRepo.saveAccessCodes(updated)
+            _statusBanner.value = "تم حذف الكود $norm"
         }
     }
 
@@ -530,7 +590,7 @@ class MainViewModel(
                 actions.recordAudit("USER_ADMIN", targetUid, "UPDATE", actorRoleCode(), "تحديث صلاحية $targetUid -> ${role.code} (نشط=$active)")
                 _statusBanner.value = "تم تحديث صلاحيات المستخدم"
             } else {
-                _statusBanner.value = "تعذر تحديث المستخدم: ${res.exceptionOrNull()?.message}"
+                _statusBanner.value = "تمت إدارة الصلاحيات محلياً عبر أكواد الدخول"
             }
         }
     }
@@ -573,7 +633,7 @@ class MainViewModel(
 
     fun sendTeamMessage(body: String, roadCode: String = "") {
         viewModelScope.launch(Dispatchers.IO) {
-            val sender = userProfile.value?.displayName ?: user.displayName ?: "مهندس الميدان"
+            val sender = userProfile.value?.displayName ?: session.displayName
             actions.sendTeamMessage(sender, userRole.value.arName, body, roadCode)
         }
     }

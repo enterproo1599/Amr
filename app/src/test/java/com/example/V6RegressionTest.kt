@@ -26,7 +26,11 @@ import com.example.domain.StationSheetRow
 import com.example.domain.UserRole
 import com.example.domain.WirRecord
 import com.example.domain.WirStatus
+import com.example.domain.AccessCodeDefaults
+import com.example.domain.AccessCodeEntry
+import com.example.domain.Affiliation
 import com.example.ui.AuthUiState
+import com.example.ui.AuthViewModel
 import com.example.ui.components.AuthGateScreen
 import com.example.ui.screens.GuestShell
 import androidx.room.Room
@@ -53,6 +57,7 @@ import com.example.ui.theme.SunOnSurface
 import com.example.ui.theme.SunPrimary
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -140,21 +145,22 @@ class V6RegressionTest {
     }
 
     @Test
-    fun `auth gate displays theme language toggles, guest entry, and works at 200 percent font scale`() {
+    fun `auth gate displays theme language toggles, access code input, guest entry, and works at 200 percent font scale`() {
         composeTestRule.setContent {
             AlRifAlMasryTheme(themeMode = AppThemeMode.NIGHT, language = AppLanguage.AR, fontScale = 2.0f) {
                 AuthGateScreen(
                     authState = AuthUiState.SignedOut,
                     language = AppLanguage.AR,
                     themeMode = AppThemeMode.NIGHT,
-                    onSignInClick = {},
+                    onSignInWithCode = { _, _ -> },
                     onGuestEntryClick = {},
                 )
             }
         }
         composeTestRule.onNodeWithTag("login_lang_toggle").assertIsDisplayed()
         composeTestRule.onNodeWithTag("login_theme_toggle").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("google_signin_button").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("access_code_input").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("code_signin_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("guest_entry_button").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("credit_footer_card").performScrollTo().assertIsDisplayed()
     }
@@ -225,7 +231,7 @@ class V6RegressionTest {
             companyId = "الخليج",
             active = true,
         )
-        val role = RolePermissions.effectiveRole(contractorProfile, isVerifiedCreatorEmail = false)
+        val role = RolePermissions.effectiveRole(contractorProfile, isSuperAdminOverride = false)
         assertEquals(UserRole.CONTRACTOR, role)
         assertTrue(RolePermissions.canCreateOrSubmitWir(role))
         assertFalse(RolePermissions.canDecideWir(role))
@@ -359,5 +365,62 @@ class V6RegressionTest {
         // Guarded Firebase initialization never throws even when Google Services isn't bound
         val repo = FirestoreRepository(context, authOrNull = null)
         assertFalse(repo.isFirebaseReady)
+    }
+
+    @Test
+    fun `access code authentication works completely offline without gmail`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settingsRepo = SettingsRepository(context)
+
+        // Default codes support Admin, Consultant, Survey, Owner, and all Contractor companies
+        val adminMatch = AccessCodeDefaults.findMatch("amr-٢٠٢٦", AccessCodeDefaults.defaultEntries)
+        assertNotNull(adminMatch)
+        assertEquals(UserRole.SUPER_ADMIN, adminMatch!!.role)
+
+        val khMatch = AccessCodeDefaults.findMatch("kh-2026", AccessCodeDefaults.defaultEntries)
+        assertNotNull(khMatch)
+        assertEquals(UserRole.CONTRACTOR, khMatch!!.role)
+        assertEquals("الخليج", khMatch.companyId)
+
+        assertNull(AccessCodeDefaults.findMatch("INVALID-999", AccessCodeDefaults.defaultEntries))
+
+        // Session encode/decode round-trip and custom access code persistence
+        val custom = AccessCodeEntry(
+            code = "ENG-77",
+            displayName = "م/ اختبار",
+            role = UserRole.CONSULTANT_ENGINEER,
+            affiliation = Affiliation.CONSULTANT_OFFICE,
+            entityName = "مكتب الاستشاري",
+            companyId = "CONSULTANT",
+        )
+        val encodedCodes = SettingsRepository.encodeAccessCodes(AccessCodeDefaults.defaultEntries + custom)
+        val decodedCodes = SettingsRepository.decodeAccessCodes(encodedCodes)
+        assertNotNull(AccessCodeDefaults.findMatch("ENG-77", decodedCodes))
+
+        val session = AccessCodeDefaults.toSession(adminMatch, "م/ عمرو حسين")
+        val decodedSession = SettingsRepository.decodeSession(SettingsRepository.encodeSession(session))
+        assertEquals("AMR-2026", decodedSession?.accessCode)
+        assertEquals(UserRole.SUPER_ADMIN, decodedSession?.role)
+
+        // AuthViewModel signs in cleanly without Google Play Services or Gmail
+        val vm = AuthViewModel(settingsRepo)
+        vm.signInWithAccessCode("WRONG-CODE")
+        val errDeadline = System.currentTimeMillis() + 5000L
+        while (vm.uiState.value !is AuthUiState.Error && System.currentTimeMillis() < errDeadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
+        }
+        assertTrue(vm.uiState.value is AuthUiState.Error)
+
+        vm.signInWithAccessCode("CONS-2026", "م/ استشاري")
+        val okDeadline = System.currentTimeMillis() + 5000L
+        while (vm.uiState.value !is AuthUiState.SignedIn && System.currentTimeMillis() < okDeadline) {
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
+        }
+        assertTrue(vm.uiState.value is AuthUiState.SignedIn)
+        val signedIn = vm.uiState.value as AuthUiState.SignedIn
+        assertEquals(UserRole.CONSULTANT_ENGINEER, signedIn.session.role)
+        assertEquals("CONS-2026", signedIn.session.accessCode)
     }
 }

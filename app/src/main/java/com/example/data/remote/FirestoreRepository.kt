@@ -3,14 +3,13 @@ package com.example.data.remote
 import android.content.Context
 import com.example.R
 import com.example.domain.Affiliation
-import com.example.domain.AppCredits
+import com.example.domain.AppSession
 import com.example.domain.LabTestRecord
 import com.example.domain.SoilTestRecord
 import com.example.domain.UserRole
 import com.example.domain.WirRecord
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -28,76 +27,49 @@ class FirestoreRepository(
     val authOrNull: FirebaseAuth? = resolveAuth(context),
 ) {
     val dbOrNull: FirebaseFirestore? = resolveFirestore(context)
-    val isFirebaseReady: Boolean get() = authOrNull != null && dbOrNull != null
+    val isFirebaseReady: Boolean get() = authOrNull?.currentUser != null && dbOrNull != null
 
-    private fun isVerifiedSuperAdmin(user: FirebaseUser?): Boolean {
-        return user != null &&
-            user.isEmailVerified &&
-            user.email.equals(AppCredits.SUPER_ADMIN_EMAIL, ignoreCase = true)
-    }
+    private fun hasActiveRemoteAuth(): Boolean = authOrNull?.currentUser != null && dbOrNull != null
 
-    suspend fun ensureUserProfile(user: FirebaseUser): Result<FsUserProfile> {
-        val db = dbOrNull ?: return Result.success(fallbackProfile(user))
-        val docRef = db.collection("users").document(user.uid)
-        return try {
-            val snap = docRef.get().await()
-            val existing = snap.toObject(
-                FsUserProfile::class.java,
-                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-            )
-            if (existing != null && snap.exists()) {
-                Result.success(existing)
-            } else {
-                val profile = fallbackProfile(user)
-                docRef.set(profile.toCreateMap()).await()
-                Result.success(profile)
-            }
-        } catch (e: Throwable) {
-            if (e is CancellationException) throw e
-            handleFirestoreError(e, OperationType.WRITE, "users/${user.uid}", authOrNull)
-            Result.failure(e)
-        }
-    }
+    fun sessionToProfile(session: AppSession): FsUserProfile = FsUserProfile(
+        id = session.uid,
+        userId = session.uid,
+        displayName = session.displayName,
+        email = session.accessCode,
+        affiliation = session.affiliation.code,
+        entityName = session.entityName,
+        role = session.role.code,
+        companyId = session.companyId,
+        active = true,
+    )
 
-    private fun fallbackProfile(user: FirebaseUser): FsUserProfile {
-        val isCreator = isVerifiedSuperAdmin(user)
-        return FsUserProfile(
-            id = user.uid,
-            userId = user.uid,
-            displayName = user.displayName?.take(100)?.ifBlank { null }
-                ?: if (isCreator) AppCredits.CREATOR_AR else "مهندس ميداني",
-            email = user.email,
-            affiliation = if (isCreator) Affiliation.CONSULTANT_OFFICE.code else Affiliation.GUEST.code,
-            entityName = if (isCreator) AppCredits.CONSULTANT_NAME_AR else "زائر — بانتظار التفعيل",
-            role = if (isCreator) UserRole.SUPER_ADMIN.code else UserRole.GUEST.code,
-            companyId = if (isCreator) "CONSULTANT" else "",
-            active = isCreator,
-        )
-    }
-
-    fun observeUserProfile(uid: String): Flow<FsUserProfile?> {
-        val db = dbOrNull ?: return flowOf(null)
+    fun observeUserProfile(session: AppSession): Flow<FsUserProfile?> {
+        val localProfile = sessionToProfile(session)
+        if (!hasActiveRemoteAuth()) return flowOf(localProfile)
+        val db = dbOrNull ?: return flowOf(localProfile)
         return callbackFlow {
+            trySend(localProfile)
             val reg = runCatching {
-                db.collection("users").document(uid).addSnapshotListener { snap, err ->
+                db.collection("users").document(session.uid).addSnapshotListener { snap, err ->
                     if (err != null) {
-                        handleFirestoreError(err, OperationType.GET, "users/$uid", authOrNull)
-                        trySend(null)
+                        handleFirestoreError(err, OperationType.GET, "users/${session.uid}", authOrNull)
+                        trySend(localProfile)
                         return@addSnapshotListener
                     }
                     val profile = snap?.toObject(
                         FsUserProfile::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
                     )
-                    trySend(profile)
+                    trySend(profile ?: localProfile)
                 }
             }.getOrNull()
-            if (reg == null) trySend(null)
+            if (reg == null) trySend(localProfile)
             awaitClose { runCatching { reg?.remove() } }
         }
     }
 
     fun observeAllUsersForAdmin(): Flow<List<FsUserProfile>> {
+        if (!hasActiveRemoteAuth()) return flowOf(emptyList())
         val db = dbOrNull ?: return flowOf(emptyList())
         return callbackFlow {
             val reg = runCatching {
@@ -131,6 +103,7 @@ class FirestoreRepository(
         companyId: String,
         active: Boolean,
     ): Result<Unit> {
+        if (!hasActiveRemoteAuth()) return Result.failure(IllegalStateException("Local offline mode"))
         val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         return try {
             db.collection("users").document(targetUid).update(
@@ -151,13 +124,14 @@ class FirestoreRepository(
         }
     }
 
-    fun observeWirs(user: FirebaseUser): Flow<List<WirRecord>> {
+    fun observeWirs(uid: String, isSuperAdmin: Boolean): Flow<List<WirRecord>> {
+        if (!hasActiveRemoteAuth()) return flowOf(emptyList())
         val db = dbOrNull ?: return flowOf(emptyList())
         return callbackFlow {
-            val query: Query = if (isVerifiedSuperAdmin(user)) {
+            val query: Query = if (isSuperAdmin) {
                 db.collection("wirs").orderBy("updatedAt", Query.Direction.DESCENDING)
             } else {
-                db.collection("wirs").whereArrayContains("memberUids", user.uid)
+                db.collection("wirs").whereArrayContains("memberUids", uid)
             }
             val reg = runCatching {
                 query.addSnapshotListener { snap, err ->
@@ -179,6 +153,7 @@ class FirestoreRepository(
     }
 
     suspend fun createWir(wir: WirRecord, uid: String): Result<Unit> {
+        if (!hasActiveRemoteAuth()) return Result.failure(IllegalStateException("Local offline mode"))
         val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(wir.id)
         return try {
@@ -192,6 +167,7 @@ class FirestoreRepository(
     }
 
     suspend fun updateWir(wir: WirRecord): Result<Unit> {
+        if (!hasActiveRemoteAuth()) return Result.failure(IllegalStateException("Local offline mode"))
         val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(wir.id)
         return try {
@@ -207,13 +183,14 @@ class FirestoreRepository(
         }
     }
 
-    fun observeSoilTests(user: FirebaseUser): Flow<List<SoilTestRecord>> {
+    fun observeSoilTests(uid: String, isSuperAdmin: Boolean): Flow<List<SoilTestRecord>> {
+        if (!hasActiveRemoteAuth()) return flowOf(emptyList())
         val db = dbOrNull ?: return flowOf(emptyList())
         return callbackFlow {
-            val query: Query = if (isVerifiedSuperAdmin(user)) {
+            val query: Query = if (isSuperAdmin) {
                 db.collection("soil_tests").orderBy("createdAt", Query.Direction.DESCENDING)
             } else {
-                db.collection("soil_tests").whereArrayContains("memberUids", user.uid)
+                db.collection("soil_tests").whereArrayContains("memberUids", uid)
             }
             val reg = runCatching {
                 query.addSnapshotListener { snap, err ->
@@ -235,6 +212,7 @@ class FirestoreRepository(
     }
 
     suspend fun createSoilTest(test: SoilTestRecord, uid: String): Result<Unit> {
+        if (!hasActiveRemoteAuth()) return Result.failure(IllegalStateException("Local offline mode"))
         val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(test.id)
         return try {
@@ -249,13 +227,14 @@ class FirestoreRepository(
         }
     }
 
-    fun observeLabTests(user: FirebaseUser): Flow<List<LabTestRecord>> {
+    fun observeLabTests(uid: String, isSuperAdmin: Boolean): Flow<List<LabTestRecord>> {
+        if (!hasActiveRemoteAuth()) return flowOf(emptyList())
         val db = dbOrNull ?: return flowOf(emptyList())
         return callbackFlow {
-            val query: Query = if (isVerifiedSuperAdmin(user)) {
+            val query: Query = if (isSuperAdmin) {
                 db.collection("lab_tests").orderBy("createdAt", Query.Direction.DESCENDING)
             } else {
-                db.collection("lab_tests").whereArrayContains("memberUids", user.uid)
+                db.collection("lab_tests").whereArrayContains("memberUids", uid)
             }
             val reg = runCatching {
                 query.addSnapshotListener { snap, err ->
@@ -277,6 +256,7 @@ class FirestoreRepository(
     }
 
     suspend fun createLabTest(test: LabTestRecord, uid: String): Result<Unit> {
+        if (!hasActiveRemoteAuth()) return Result.failure(IllegalStateException("Local offline mode"))
         val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(test.id)
         return try {
@@ -300,6 +280,7 @@ class FirestoreRepository(
         actorRole: String,
         summary: String,
     ): Result<Unit> {
+        if (!hasActiveRemoteAuth()) return Result.failure(IllegalStateException("Local offline mode"))
         val db = dbOrNull ?: return Result.failure(IllegalStateException("Firebase unavailable"))
         val safeId = sanitizeDocId(logId)
         return try {

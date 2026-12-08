@@ -1,22 +1,21 @@
 # PROJECT_STATE — الريف المصرى (Al-Rif Al-Masry)
 
-## Status: V6 OVERHAUL, UNIT/ROBOLECTRIC TESTS & DEBUG APK VERIFIED; EXTERNAL GIT PUSH REQUIRED
+## Status: GMAIL REMOVED; OFFLINE ACCESS CODES, TESTS & DEBUG APK VERIFIED
 
-### Super Admin Account
-- **Admin Sign-In Email:** `amerhussine9@gmail.com` (Google Sign-In / Gmail)
-- Configured in `AppCredits.SUPER_ADMIN_EMAIL`, `RolePermissions.effectiveRole(...)`, `FirestoreRepository`, `MainViewModel`, and `firestore.rules` (`isVerifiedAdminEmail()`).
-- Standard Gmail accounts sign in cleanly without crashing as `GUEST` (pending admin activation) and can be promoted inside **الإعدادات والإدارة**.
+### Built-In Access Codes (No Gmail / No Google Sign-In Required)
+- **Super Admin (مدير النظام الأعلى):** `AMR-2026`
+- **Consultant Engineer (مهندس الاستشاري):** `CONS-2026`
+- **Survey Consultant (استشاري المساحة):** `SURV-2026`
+- **Owner Engineer (مهندس المالك):** `OWNER-2026`
+- **Contractors (مقاولي الشركات):** `KH-2026` (الخليج), `AN-2026` (الأندلس), `FR-2026` (الفرماوي), `FD-2026` (فادماك), `FT-2026` (الفتح), `SS-2026` (سيفن ستار), `OL-2026` (العلا), `GM-2026` (جمعة بدر)
+- Enter any code on the Login Screen (`AuthGateScreen`) OR inside **المزيد ← الإعدادات والإدارة ← تبديل الصلاحية / إدارة أكواد الدخول**. Super Admin (`AMR-2026`) can create, copy, toggle, or delete custom codes inside the app.
 
 ### Verified Locally (`PASS`)
 - `bash scripts/verify_manifest_exported.sh` — **PASS**
-- `gradle :app:testDebugUnitTest :app:assembleDebug` — **BUILD SUCCESSFUL** (all unit & Robolectric tests in `V6RegressionTest` + debug APK build)
+- `gradle :app:testDebugUnitTest :app:assembleDebug` — **BUILD SUCCESSFUL** (19/19 unit & Robolectric tests passing)
 - `compile_applet` — **Build succeeded**
-- `app/google-services.json` — Real Firebase project configured (`project_id: "gen-lang-client-0453109611"`, package `com.aistudio.alrifalmasry.krmxvp`, Android SHA-1 `d0228bbf05a5617ba46d1888bc51d14de97e0406` + Web client ID).
-- Debug APK outputs (`31M`, SHA-256 `9206d5e9c7fa13ed5fe004f2e2377214871ada4e00f84b5b6b212afcae69e95e`):
+- Debug APK outputs (`31,470,527` bytes, SHA-256 `8b118d867a734d6c13128341de9769f373cb29e93af8e691082d9b48a691bfe9`):
   - `app-debug.apk`
   - `app/app-debug.apk`
+  - `docs/evidence/build/app-debug.apk`
   - `app/build/outputs/apk/debug/app-debug.apk`
-
-### External Blocker Preventing Automated `git push` From Container
-- **No `.git` repository or GitHub write credentials exist in this container** (`fatal: not a git repository`, no `gh`, SSH keys, or PAT).
-- **Next action required by user:** Push changes to `https://github.com/enterproo1599/Amr` (`main`) via AI Studio **Settings -> Push to GitHub** (or local `git push`). `.github/workflows/build-apk.yml` is ready for automated CI build & APK Release publishing.

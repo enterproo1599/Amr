@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.Dashboard
@@ -44,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -62,8 +62,8 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.prefs.AppPreferences
 import com.example.data.prefs.SettingsRepository
 import com.example.data.remote.FirestoreRepository
-import com.example.domain.AppCredits
 import com.example.domain.AppLanguage
+import com.example.domain.AppSession
 import com.example.domain.RolePermissions
 import com.example.ui.AuthUiState
 import com.example.ui.AuthViewModel
@@ -82,7 +82,6 @@ import com.example.ui.screens.MoreHubScreen
 import com.example.ui.screens.RoadsAndStationsScreen
 import com.example.ui.screens.WirWorkflowScreen
 import com.example.ui.theme.AlRifAlMasryTheme
-import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.launch
 
 sealed class AppDestination(
@@ -109,7 +108,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Mandatory first call after super.onCreate for Firebase App Check & AI Logic
         configureAppCheck(this, intent)
         CrashGuard.install(applicationContext)
         extractSharedText(intent)
@@ -119,11 +117,11 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
             val settingsRepo = remember { SettingsRepository(context.applicationContext) }
-            val prefs by settingsRepo.preferences.collectAsStateWithLifecycle(initialValue = AppPreferences())
             val firestoreRepo = remember { FirestoreRepository(context.applicationContext) }
             val authViewModel: AuthViewModel = viewModel(
-                factory = viewModelFactory { initializer { AuthViewModel(firestoreRepo) } },
+                factory = viewModelFactory { initializer { AuthViewModel(settingsRepo) } },
             )
+            val prefs by settingsRepo.preferences.collectAsStateWithLifecycle(initialValue = AppPreferences())
             val authState by authViewModel.uiState.collectAsStateWithLifecycle()
 
             var pendingCrash by remember { mutableStateOf(CrashGuard.readPendingCrash(context)) }
@@ -133,7 +131,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(pendingCrash) {
                 if (pendingCrash == null) {
-                    authViewModel.attemptAutoSignIn(context)
+                    authViewModel.restoreSavedSession()
                 }
             }
 
@@ -152,7 +150,7 @@ class MainActivity : ComponentActivity() {
                                 onRetry = {
                                     CrashGuard.clearCrashState(context)
                                     pendingCrash = null
-                                    authViewModel.attemptAutoSignIn(context)
+                                    authViewModel.restoreSavedSession()
                                 },
                                 onEnterGuestMode = {
                                     CrashGuard.clearCrashState(context)
@@ -173,7 +171,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         authState is AuthUiState.SignedIn -> {
-                            val signedInUser = (authState as AuthUiState.SignedIn).user
+                            val signedInSession = (authState as AuthUiState.SignedIn).session
                             if (prefs.isPinLockEnabled && !pinUnlocked) {
                                 PinLockOverlayScreen(
                                     expectedHash = prefs.pinLockHash,
@@ -182,21 +180,22 @@ class MainActivity : ComponentActivity() {
                                     onUnlocked = { pinUnlocked = true },
                                     onFallbackReauthenticate = {
                                         pinUnlocked = false
-                                        authViewModel.signOut(context)
+                                        authViewModel.signOut()
                                     },
                                 )
                             } else {
-                                key(signedInUser.uid) {
+                                key(signedInSession.uid) {
                                     AuthenticatedShell(
-                                        user = signedInUser,
+                                        session = signedInSession,
                                         firestoreRepo = firestoreRepo,
                                         settingsRepo = settingsRepo,
                                         pendingSharedText = pendingSharedText,
                                         onConsumeSharedText = { pendingSharedText = null },
                                         onRequestExitConfirmation = { showExitDialog = true },
+                                        onSwitchAccessCode = { newCode -> authViewModel.signInWithAccessCode(newCode) },
                                         onSignOut = {
                                             pinUnlocked = false
-                                            authViewModel.signOut(context)
+                                            authViewModel.signOut()
                                         },
                                     )
                                 }
@@ -210,7 +209,9 @@ class MainActivity : ComponentActivity() {
                                 themeMode = prefs.themeMode,
                                 appTitleOverride = prefs.appTitleOverride,
                                 customLogoUri = prefs.customLogoUri,
-                                onSignInClick = { authViewModel.signInWithGoogle(context) },
+                                onSignInWithCode = { code, name ->
+                                    authViewModel.signInWithAccessCode(code, name)
+                                },
                                 onGuestEntryClick = { authViewModel.enterGuestMode() },
                                 onToggleLanguage = { l -> scope.launch { settingsRepo.setLanguage(l) } },
                                 onCycleTheme = { t -> scope.launch { settingsRepo.setThemeMode(t) } },
@@ -261,19 +262,20 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AuthenticatedShell(
-    user: FirebaseUser,
+    session: AppSession,
     firestoreRepo: FirestoreRepository,
     settingsRepo: SettingsRepository,
     pendingSharedText: String?,
     onConsumeSharedText: () -> Unit,
     onRequestExitConfirmation: () -> Unit,
+    onSwitchAccessCode: (String) -> Unit,
     onSignOut: () -> Unit,
 ) {
     val application = LocalContext.current.applicationContext as android.app.Application
     val vm: MainViewModel = viewModel(
-        key = user.uid,
+        key = session.uid,
         factory = viewModelFactory {
-            initializer { MainViewModel(application, user, firestoreRepo, settingsRepo) }
+            initializer { MainViewModel(application, session, firestoreRepo, settingsRepo) }
         },
     )
 
@@ -284,7 +286,7 @@ private fun AuthenticatedShell(
     val userProfile by vm.userProfile.collectAsStateWithLifecycle()
     val userRole by vm.userRole.collectAsStateWithLifecycle()
     val isPendingActivation by vm.isPendingActivation.collectAsStateWithLifecycle()
-    val allUsers by vm.allUsersForAdmin.collectAsStateWithLifecycle()
+    val accessCodes by vm.accessCodes.collectAsStateWithLifecycle()
     val wirs by vm.roleFilteredWirs.collectAsStateWithLifecycle()
     val soilTests by vm.roleFilteredSoilTests.collectAsStateWithLifecycle()
     val labTests by vm.labTests.collectAsStateWithLifecycle()
@@ -521,7 +523,7 @@ private fun AuthenticatedShell(
                             preferences = preferences,
                             userProfile = userProfile,
                             userRole = userRole,
-                            allUsers = allUsers,
+                            accessCodes = accessCodes,
                             outbox = outbox,
                             auditLogs = auditLogs,
                             sharedInboxText = sharedInboxText,
@@ -557,7 +559,10 @@ private fun AuthenticatedShell(
                             onSetTelegramGroupUrl = vm::setTelegramGroupUrl,
                             onSetHiddenTabsCsv = vm::setHiddenTabsCsv,
                             onSetAiEnabled = vm::setAiCopilotEnabled,
-                            onAdminUpdateUser = vm::updateUserRoleAdmin,
+                            onSwitchAccessCode = onSwitchAccessCode,
+                            onAddOrUpdateAccessCode = vm::addOrUpdateAccessCode,
+                            onToggleAccessCodeActive = vm::toggleAccessCodeActive,
+                            onDeleteAccessCode = vm::deleteAccessCode,
                             onSignOut = onSignOut,
                         )
                     }

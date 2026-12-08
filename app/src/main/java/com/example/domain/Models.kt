@@ -404,6 +404,29 @@ data class WorkWeekBar(
     val totalM: Double get() = formM + g1M + g2M
 }
 
+data class AccessCodeEntry(
+    val code: String,
+    val displayName: String,
+    val role: UserRole,
+    val affiliation: Affiliation,
+    val entityName: String,
+    val companyId: String = "",
+    val active: Boolean = true,
+    val builtIn: Boolean = false,
+)
+
+data class AppSession(
+    val uid: String,
+    val accessCode: String,
+    val displayName: String,
+    val role: UserRole,
+    val affiliation: Affiliation,
+    val entityName: String,
+    val companyId: String = "",
+) {
+    val isSuperAdmin: Boolean get() = role == UserRole.SUPER_ADMIN
+}
+
 object AppCredits {
     const val CLIENT_NAME_AR = "شركة تنمية الريف المصري الجديد"
     const val CLIENT_NAME_EN = "Egyptian Countryside Development Co."
@@ -412,7 +435,6 @@ object AppCredits {
     const val CREATOR_AR = "م/ عمرو حسين عيسى"
     const val CREATOR_EN = "Eng. Amr Hussein Eissa"
     const val CREATOR_PHONE = "01032258579"
-    const val SUPER_ADMIN_EMAIL = "amerhussine9@gmail.com"
     const val FOOTER_AR =
         "إنشاء: $CREATOR_AR ($CREATOR_PHONE) | بإشراف: $CONSULTANT_NAME_AR | $CLIENT_NAME_AR"
 }

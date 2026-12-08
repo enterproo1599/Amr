@@ -18,14 +18,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Brightness6
-import androidx.compose.material.icons.filled.Engineering
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,20 +40,24 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.example.domain.AppCredits
 import com.example.domain.AppLanguage
@@ -69,15 +76,14 @@ fun AuthGateScreen(
     themeMode: AppThemeMode = AppThemeMode.NIGHT,
     appTitleOverride: String = "",
     customLogoUri: String = "",
-    onSignInClick: () -> Unit,
+    onSignInWithCode: (code: String, optionalName: String) -> Unit,
     onGuestEntryClick: () -> Unit = {},
     onToggleLanguage: (AppLanguage) -> Unit = {},
     onCycleTheme: (AppThemeMode) -> Unit = {},
 ) {
     val isAr = language == AppLanguage.AR
-    val visualConfig = LocalAlRifVisualConfig.current
-    var showForgotDialog by remember { mutableStateOf(false) }
-    var showRequestAccountDialog by remember { mutableStateOf(false) }
+    var showForgotDialog by rememberSaveable { mutableStateOf(false) }
+    var showRequestCodeDialog by rememberSaveable { mutableStateOf(false) }
 
     val displayAppTitle = appTitleOverride.ifBlank {
         if (isAr) "الريف المصرى" else "Al-Rif Al-Masry"
@@ -147,10 +153,10 @@ fun AuthGateScreen(
                     LoginFormCard(
                         authState = authState,
                         isAr = isAr,
-                        onSignInClick = onSignInClick,
+                        onSignInWithCode = onSignInWithCode,
                         onGuestEntryClick = onGuestEntryClick,
                         onForgotClick = { showForgotDialog = true },
-                        onRequestAccountClick = { showRequestAccountDialog = true },
+                        onRequestCodeClick = { showRequestCodeDialog = true },
                         modifier = Modifier.widthIn(max = 420.dp).weight(1f),
                     )
                 }
@@ -169,10 +175,10 @@ fun AuthGateScreen(
                     LoginFormCard(
                         authState = authState,
                         isAr = isAr,
-                        onSignInClick = onSignInClick,
+                        onSignInWithCode = onSignInWithCode,
                         onGuestEntryClick = onGuestEntryClick,
                         onForgotClick = { showForgotDialog = true },
-                        onRequestAccountClick = { showRequestAccountDialog = true },
+                        onRequestCodeClick = { showRequestCodeDialog = true },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -188,13 +194,13 @@ fun AuthGateScreen(
     if (showForgotDialog) {
         AlertDialog(
             onDismissRequest = { showForgotDialog = false },
-            title = { Text(if (isAr) "استعادة الوصول لحساب جوجل" else "Account & Access Recovery") },
+            title = { Text(if (isAr) "نسيت كود الدخول؟" else "Forgot Access Code?") },
             text = {
                 Text(
                     if (isAr) {
-                        "يعتمد الدخول الرسمي على أي حساب Gmail / Google مفعّل على هاتفك. في حال تغيير البريد أو تعليق الصلاحية، تواصل مع مدير النظام (${AppCredits.CREATOR_AR}: ${StationUtils.bidiIsolate(AppCredits.CREATOR_PHONE)})."
+                        "يعمل التطبيق بالكامل بأكواد الوصول الميدانية بدون الحاجة لأي حساب بريد إلكتروني. للحصول على كودك أو إعادة تفعيله تواصل مع مدير النظام (${AppCredits.CREATOR_AR}: ${StationUtils.bidiIsolate(AppCredits.CREATOR_PHONE)})."
                     } else {
-                        "Official sign-in uses any verified Google/Gmail account on your device. If you changed accounts or need reactivation, contact Super Admin (${AppCredits.CREATOR_EN}: ${AppCredits.CREATOR_PHONE})."
+                        "This app signs in directly via field access codes with zero email required. To get or reset your code, contact System Admin (${AppCredits.CREATOR_EN}: ${AppCredits.CREATOR_PHONE})."
                     },
                 )
             },
@@ -204,32 +210,26 @@ fun AuthGateScreen(
         )
     }
 
-    if (showRequestAccountDialog) {
+    if (showRequestCodeDialog) {
         AlertDialog(
-            onDismissRequest = { showRequestAccountDialog = false },
-            title = { Text(if (isAr) "تفعيل حساب مهندس / شركة جديد" else "Register Engineer / Contractor Account") },
+            onDismissRequest = { showRequestCodeDialog = false },
+            title = { Text(if (isAr) "طلب كود دخول لمهندس / شركة" else "Request Engineer / Contractor Code") },
             text = {
                 Text(
                     if (isAr) {
-                        "اضغط «تسجيل الدخول بحساب جوجل» واختر بريدك العادي في Gmail؛ سيتم تسجيلك فوراً وتتمكن من عرض المشروع بينما يفعّل مدير النظام (${AppCredits.CREATOR_AR}) دورك وشركتك. يمكنك أيضاً الدخول فوراً بوضع الضيف."
+                        "يقوم مدير النظام (${AppCredits.CREATOR_AR}) بإنشاء أكواد الدخول وتوزيعها على الاستشاريين وشركات المقاولات من داخل قائمة «الإعدادات والإدارة ← أكواد الدخول». ويمكنك الآن التصفح بوضع الضيف فوراً."
                     } else {
-                        "Tap 'Sign in with Google' with any Gmail account. You will enter immediately while Admin (${AppCredits.CREATOR_EN}) assigns your engineering role and company. You can also browse right away in Guest mode."
+                        "System Admin (${AppCredits.CREATOR_EN}) issues role/company access codes inside Settings & Admin -> Access Codes. You can also browse right away in Guest mode."
                     },
                 )
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        showRequestAccountDialog = false
-                        onSignInClick()
-                    },
+                    onClick = { showRequestCodeDialog = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text(if (isAr) "متابعة بحساب جوجل" else "Continue with Google")
+                    Text(if (isAr) "فهمت" else "Got it")
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRequestAccountDialog = false }) { Text(if (isAr) "إلغاء" else "Cancel") }
             },
         )
     }
@@ -321,14 +321,23 @@ private fun StatusPill(text: String, color: Color) {
 private fun LoginFormCard(
     authState: AuthUiState,
     isAr: Boolean,
-    onSignInClick: () -> Unit,
+    onSignInWithCode: (String, String) -> Unit,
     onGuestEntryClick: () -> Unit,
     onForgotClick: () -> Unit,
-    onRequestAccountClick: () -> Unit,
+    onRequestCodeClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val visualConfig = LocalAlRifVisualConfig.current
     val semantic = visualConfig.semanticColors
+    val keyboard = LocalSoftwareKeyboardController.current
+    var codeInput by rememberSaveable { mutableStateOf("") }
+    var nameInput by rememberSaveable { mutableStateOf("") }
+
+    val submitAction = {
+        keyboard?.hide()
+        onSignInWithCode(codeInput, nameInput)
+    }
+
     Card(
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -345,9 +354,9 @@ private fun LoginFormCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.Filled.Engineering, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Filled.VpnKey, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Text(
-                    text = if (isAr) "الدخول للمنظومة" else "Platform Sign In",
+                    text = if (isAr) "الدخول بكود الصلاحية" else "Access Code Sign In",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -356,12 +365,38 @@ private fun LoginFormCard(
 
             Text(
                 text = if (isAr) {
-                    "سجّل الدخول مباشرة باستخدام أي حساب Gmail أو جوجل مفعّل على جهازك، أو تصفح كضيف فوراً بدون إنترنت."
+                    "أدخل كود الدخول الخاص بك للدخول مباشرة للمنظومة بدون إنترنت وبدون جيميل، أو تصفح كضيف."
                 } else {
-                    "Sign in directly with any Gmail / Google account on your device, or browse offline immediately as Guest."
+                    "Enter your assigned access code to enter directly offline without any email, or browse as Guest."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            OutlinedTextField(
+                value = codeInput,
+                onValueChange = { codeInput = it },
+                label = { Text(if (isAr) "كود الدخول" else "Access Code") },
+                placeholder = { Text("AMR-2026") },
+                leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { submitAction() }),
+                modifier = Modifier.fillMaxWidth().testTag("access_code_input"),
+            )
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text(if (isAr) "الاسم (اختياري)" else "Your Name (Optional)") },
+                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submitAction() }),
+                modifier = Modifier.fillMaxWidth().testTag("access_name_input"),
             )
 
             if (authState is AuthUiState.Error) {
@@ -382,14 +417,14 @@ private fun LoginFormCard(
 
             val isLoading = authState is AuthUiState.Checking || authState is AuthUiState.SigningIn
             Button(
-                onClick = onSignInClick,
+                onClick = submitAction,
                 enabled = !isLoading,
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("google_signin_button"),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("code_signin_button"),
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
@@ -398,12 +433,12 @@ private fun LoginFormCard(
                         strokeWidth = 2.5.dp,
                     )
                     Spacer(Modifier.width(10.dp))
-                    Text(if (isAr) "جاري التحقق..." else "Signing in...")
+                    Text(if (isAr) "جاري التحقق..." else "Verifying...")
                 } else {
                     Icon(Icons.AutoMirrored.Filled.Login, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isAr) "تسجيل الدخول بحساب جوجل (Gmail)" else "Sign in with Google (Gmail)",
+                        text = if (isAr) "دخول بالكود للمنظومة" else "Enter with Access Code",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
@@ -436,15 +471,15 @@ private fun LoginFormCard(
                 ) {
                     Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "مشكلة في الدخول؟" else "Help signing in?")
+                    Text(if (isAr) "نسيت الكود؟" else "Forgot code?")
                 }
                 TextButton(
-                    onClick = onRequestAccountClick,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("login_request_account_btn"),
+                    onClick = onRequestCodeClick,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("login_request_code_btn"),
                 ) {
-                    Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "تفعيل حساب جديد" else "Activate account")
+                    Text(if (isAr) "كيف أحصل على كود؟" else "How to get a code?")
                 }
             }
         }
