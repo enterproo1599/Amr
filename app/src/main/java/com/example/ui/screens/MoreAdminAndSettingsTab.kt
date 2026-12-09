@@ -131,6 +131,7 @@ fun SettingsAndAdminTab(
     }
 
     LazyColumn(
+        modifier = Modifier.testTag("settings_admin_lazy_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

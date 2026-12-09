@@ -84,21 +84,22 @@ import com.example.ui.screens.WirWorkflowScreen
 import com.example.ui.theme.AlRifAlMasryTheme
 import kotlinx.coroutines.launch
 
-sealed class AppDestination(
+enum class AppDestination(
     val route: String,
     val arTitle: String,
     val enTitle: String,
     val icon: ImageVector,
 ) {
-    data object Home : AppDestination("home", "الرئيسية", "Home", Icons.Filled.Dashboard)
-    data object Map : AppDestination("map", "الخريطة", "Map", Icons.Filled.Map)
-    data object Roads : AppDestination("roads", "المحاور", "Roads", Icons.Filled.Route)
-    data object Wir : AppDestination("wir", "الفحوصات", "WIR", Icons.Filled.AddTask)
-    data object Lab : AppDestination("lab", "الاختبارات", "Lab", Icons.Filled.Science)
-    data object More : AppDestination("more", "المزيد", "More", Icons.Filled.Menu)
+    Home("home", "الرئيسية", "Home", Icons.Filled.Dashboard),
+    Map("map", "الخريطة", "Map", Icons.Filled.Map),
+    Roads("roads", "المحاور", "Roads", Icons.Filled.Route),
+    Wir("wir", "الفحوصات", "WIR", Icons.Filled.AddTask),
+    Lab("lab", "الاختبارات", "Lab", Icons.Filled.Science),
+    More("more", "المزيد", "More", Icons.Filled.Menu),
+    ;
 
     companion object {
-        val all = listOf(Home, Map, Roads, Wir, Lab, More)
+        val all: List<AppDestination> get() = entries
     }
 }
 
@@ -331,8 +332,11 @@ private fun AuthenticatedShell(
     }
 
     fun navigateTab(route: String) {
+        val startId = runCatching { navController.graph.findStartDestination().id }.getOrNull()
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            if (startId != null) {
+                popUpTo(startId) { saveState = true }
+            }
             launchSingleTop = true
             restoreState = true
         }
